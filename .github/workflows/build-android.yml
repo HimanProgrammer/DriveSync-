@@ -31,6 +31,9 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned: newer stable releases need a newer Gradle/Kotlin setup
+          # than this project uses, and broke every build after 3.47.6.
+          flutter-version: 3.47.6
           cache: true
       - run: flutter pub get
       # Same signing key for every build, from repo secrets (see README).
