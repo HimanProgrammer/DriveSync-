@@ -16,7 +16,7 @@ DriveAuth createDriveAuth() {
   // Android has Play Services, so reuse the Google Sign-In path there and keep
   // the loopback browser flow for desktop only.
   if (defaultTargetPlatform == TargetPlatform.android) {
-    return GoogleSignInAuth(clientId: null);
+    return GoogleSignInAuth.android();
   }
   return DesktopDriveAuth();
 }

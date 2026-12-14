@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// OAuth client identifiers for DriveSync.
 ///
 /// Create these in the Google Cloud console (APIs & Services -> Credentials)
@@ -38,8 +40,14 @@ class DriveConfig {
     'https://www.googleapis.com/auth/drive.file',
   ];
 
-  static bool get isConfigured =>
-      webClientId.isNotEmpty && desktopClientId.isNotEmpty;
+  /// Whether the *current* platform has what it needs to sign in. Android
+  /// needs no id here: Google Sign-In matches the app by package name and
+  /// signing-key SHA-1 registered in the Cloud console.
+  static bool get isConfigured {
+    if (kIsWeb) return webClientId.isNotEmpty;
+    if (defaultTargetPlatform == TargetPlatform.android) return true;
+    return desktopClientId.isNotEmpty && !desktopClientId.startsWith('REPLACE_');
+  }
 
   /// Root folder created in the user's Drive; per-device subfolders live here.
   static const rootFolderName = 'DriveSync';

@@ -11,11 +11,18 @@ DriveAuth createDriveAuth() => GoogleSignInAuth();
 /// Web (and Android) auth: Google Sign-In hands us an [AuthClient] via the
 /// googleapis_auth extension, so token refresh is handled for us.
 class GoogleSignInAuth implements DriveAuth {
-  GoogleSignInAuth({String? clientId})
+  GoogleSignInAuth()
     : _signIn = GoogleSignIn(
-        clientId: clientId ?? DriveConfig.webClientId,
+        clientId: DriveConfig.webClientId.isEmpty
+            ? null
+            : DriveConfig.webClientId,
         scopes: DriveConfig.scopes,
       );
+
+  /// Android matches the app by package name + SHA-1 in the Cloud console,
+  /// so no client id is passed (a web client id here breaks sign-in).
+  GoogleSignInAuth.android()
+    : _signIn = GoogleSignIn(scopes: DriveConfig.scopes);
 
   final GoogleSignIn _signIn;
   DriveAccount? _account;
@@ -64,7 +71,7 @@ class GoogleSignInAuth implements DriveAuth {
 
   @override
   Future<void> signOut() async {
-    await _signIn.disconnect().catchError((_) {});
+    await _signIn.disconnect().catchError((_) => null);
     await _signIn.signOut();
     _account = null;
   }
