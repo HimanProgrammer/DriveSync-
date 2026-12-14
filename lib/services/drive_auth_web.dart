@@ -1,4 +1,5 @@
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis_auth/googleapis_auth.dart' show AuthClient;
 
@@ -36,7 +37,9 @@ class GoogleSignInAuth implements DriveAuth {
     if (user == null) return null;
 
     // On web the sign-in itself does not imply the Drive scope was granted.
-    if (!await _signIn.canAccessScopes(DriveConfig.scopes)) {
+    // canAccessScopes is web-only; on Android the scopes are granted at
+    // sign-in and calling it throws, which broke silent sign-in there.
+    if (kIsWeb && !await _signIn.canAccessScopes(DriveConfig.scopes)) {
       if (!await _signIn.requestScopes(DriveConfig.scopes)) {
         throw DriveAuthException(
           'DriveSync needs permission to manage the files it creates in your '

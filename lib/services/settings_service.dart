@@ -13,14 +13,14 @@ enum AppThemeMode { system, light, dark }
 
 class Settings {
   const Settings({
-    this.mode = SyncMode.manual,
+    this.mode = SyncMode.auto,
     this.autoPromptShown = false,
     this.triggerFraction = 0.85,
     this.minFileBytes = 25 * 1024 * 1024,
     this.deleteLocalAfterUpload = false,
     this.confirmBeforeDelete = true,
     this.wifiOnly = true,
-    this.autoMobileBackup = false,
+    this.autoMobileBackup = true,
     this.maxConcurrentUploads = 3,
     this.mobileDataLimitMb = 0,
     this.themeMode = AppThemeMode.system,
@@ -129,14 +129,28 @@ class SettingsService extends ChangeNotifier {
 
   Settings get value => _settings;
 
-  static Future<SettingsService> load() async =>
-      SettingsService(await SharedPreferences.getInstance());
+  /// Set once Auto backup has been switched on by default, so a user who
+  /// later turns it off is not overridden on the next launch.
+  static const _kAutoDefaultsApplied = 'dv.autoDefaultsApplied';
+
+  static Future<SettingsService> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    // Earlier builds saved Manual mode and Auto Mobile Backup off as the
+    // defaults; turn both on once for existing installs.
+    if (!(prefs.getBool(_kAutoDefaultsApplied) ?? false)) {
+      await prefs.setString(_kMode, SyncMode.auto.name);
+      await prefs.setBool(_kMobileBackup, true);
+      await prefs.setBool(_kPrompt, true);
+      await prefs.setBool(_kAutoDefaultsApplied, true);
+    }
+    return SettingsService(prefs);
+  }
 
   static Settings _read(SharedPreferences p) {
     const defaults = Settings();
     final names = p.getStringList(_kCategories);
     return Settings(
-      mode: p.getString(_kMode) == 'auto' ? SyncMode.auto : SyncMode.manual,
+      mode: p.getString(_kMode) == 'manual' ? SyncMode.manual : SyncMode.auto,
       autoPromptShown: p.getBool(_kPrompt) ?? false,
       triggerFraction: p.getDouble(_kTrigger) ?? defaults.triggerFraction,
       minFileBytes: p.getInt(_kMinBytes) ?? defaults.minFileBytes,
@@ -144,7 +158,7 @@ class SettingsService extends ChangeNotifier {
       confirmBeforeDelete:
           p.getBool(_kConfirmDelete) ?? defaults.confirmBeforeDelete,
       wifiOnly: p.getBool(_kWifi) ?? true,
-      autoMobileBackup: p.getBool(_kMobileBackup) ?? false,
+      autoMobileBackup: p.getBool(_kMobileBackup) ?? defaults.autoMobileBackup,
       maxConcurrentUploads:
           p.getInt(_kConcurrency) ?? defaults.maxConcurrentUploads,
       mobileDataLimitMb: p.getInt(_kMobileLimit) ?? defaults.mobileDataLimitMb,
