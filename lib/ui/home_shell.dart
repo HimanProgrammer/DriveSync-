@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import '../services/update_service.dart';
 import 'backup_page.dart';
 import 'dashboard_page.dart';
 import 'files_page.dart';
@@ -12,6 +13,7 @@ import 'todo_page.dart';
 import 'widgets/auto_mode_dialog.dart';
 import 'widgets/demo_tour.dart';
 import 'widgets/drivesync_logo.dart';
+import 'widgets/update_dialog.dart';
 
 /// Adaptive shell: a rail on desktop/tablet, a bottom bar on phones. Same
 /// pages everywhere, so the Android app and the web dashboard stay in step.
@@ -25,6 +27,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   bool _promptScheduled = false;
+  bool _updateChecked = false;
 
   /// Shown fresh on every launch (no "seen it" flag) — Skip is always visible.
   bool _showTour = true;
@@ -72,6 +75,7 @@ class _HomeShellState extends State<HomeShell> {
     // The auto-mode choice waits until the tour is out of the way so the two
     // overlays never compete for the screen.
     if (!_showTour) _maybePromptForAutoMode(state);
+    _maybeCheckForUpdate(state);
 
     final pages = [
       const DashboardPage(),
@@ -148,6 +152,17 @@ class _HomeShellState extends State<HomeShell> {
               destinations: _destinations,
             ),
     );
+  }
+
+  /// Once per launch, after start-up, offer a newer APK if one is published.
+  void _maybeCheckForUpdate(AppState state) {
+    if (_updateChecked || state.busy) return;
+    _updateChecked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final update = await UpdateService.check();
+      if (update == null || !mounted) return;
+      await showUpdateDialog(context, update);
+    });
   }
 
   /// Auto mode is opt-in and the choice is asked for exactly once, before any

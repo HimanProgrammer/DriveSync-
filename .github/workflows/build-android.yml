@@ -52,10 +52,15 @@ jobs:
           fi
       # Universal APK (all CPU types, big) plus a phone-only arm64 APK,
       # which is much smaller and downloads reliably on mobile data.
-      - run: flutter build apk --release
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
       - run: cp build/app/outputs/flutter-apk/app-release.apk DriveSync-universal.apk
-      - run: flutter build apk --release --split-per-abi
+      - run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }}
       - run: cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk DriveSync.apk
+      # The app compares this build number with its own to offer updates.
+      - run: |
+          printf '{"buildNumber": %s, "apkUrl": "https://github.com/%s/releases/download/android-latest/DriveSync-universal.apk"}\n' \
+            "${{ github.run_number }}" "${{ github.repository }}" > version.json
+          cat version.json
       - run: ls -la DriveSync.apk DriveSync-universal.apk
       - uses: actions/upload-artifact@v4
         with:
@@ -69,4 +74,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload android-latest DriveSync.apk DriveSync-universal.apk --clobber --repo ${{ github.repository }}
+        run: gh release upload android-latest DriveSync.apk DriveSync-universal.apk version.json --clobber --repo ${{ github.repository }}
