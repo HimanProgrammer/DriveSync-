@@ -29,7 +29,9 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      - run: flutter build windows --release
+      # Google sign-in keys come from repo secrets (never committed). Without
+      # them the app builds but "Connect Google Drive" cannot work.
+      - run: flutter build windows --release --dart-define=DV_DESKTOP_CLIENT_ID=${{ secrets.DV_DESKTOP_CLIENT_ID }} --dart-define=DV_DESKTOP_CLIENT_SECRET=${{ secrets.DV_DESKTOP_CLIENT_SECRET }}
       - name: Zip the app
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath DriveSync-windows.zip
