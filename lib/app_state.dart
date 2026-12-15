@@ -69,6 +69,7 @@ class AppState extends ChangeNotifier {
     media.addListener(notifyListeners);
     settings.addListener(_onSettingsChanged);
     link.addListener(notifyListeners);
+    link.addListener(_retryDriveSessionWhenOnline);
     this.syncFolder.addListener(notifyListeners);
   }
 
@@ -190,18 +191,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool _restoringSession = false;
+  bool _signedOut = false;
+
+  /// Reconnects the saved Google account without showing any UI. Tried even
+  /// when the link reads offline: connectivity often reports "none" for a
+  /// moment at launch, and skipping here used to force a manual sign-in.
   Future<void> _restoreDriveSession() async {
-    if (link.isOffline) {
-      // Nothing to gain from an auth round trip with no link; the cached
-      // quota and scans already render, and we retry on the next launch.
-      return;
-    }
+    if (isConnected || _restoringSession || _signedOut) return;
+    _restoringSession = true;
     try {
       final client = await _auth.signInSilently();
-      if (client != null) await _useClient(client);
+      if (client != null) {
+        await _useClient(client);
+        if (settings.value.autoMobileBackup) unawaited(media.check());
+      }
     } catch (e) {
       debugPrint('DriveSync: silent sign-in skipped: $e');
+    } finally {
+      _restoringSession = false;
     }
+  }
+
+  void _retryDriveSessionWhenOnline() {
+    if (!isConnected && !link.isOffline) unawaited(_restoreDriveSession());
   }
 
   Future<void> connectDrive() async {
@@ -218,6 +231,7 @@ class AppState extends ChangeNotifier {
       if (client == null) {
         error = 'Sign-in was cancelled.';
       } else {
+        _signedOut = false;
         await _useClient(client);
       }
     } on DriveAuthException catch (e) {
@@ -257,6 +271,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnectDrive() async {
+    _signedOut = true;
     await _auth.signOut();
     drive = null;
     quota = null;
@@ -327,6 +342,7 @@ class AppState extends ChangeNotifier {
     _scanSub?.cancel();
     sync.removeListener(notifyListeners);
     media.removeListener(notifyListeners);
+    link.removeListener(_retryDriveSessionWhenOnline);
     settings.removeListener(_onSettingsChanged);
     link.removeListener(notifyListeners);
     syncFolder.removeListener(notifyListeners);
