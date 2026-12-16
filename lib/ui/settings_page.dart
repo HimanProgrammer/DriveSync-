@@ -193,6 +193,17 @@ class SettingsPage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SwitchListTile(
+                value: s.autoDriveSignIn,
+                onChanged: (v) =>
+                    settings.update(s.copyWith(autoDriveSignIn: v)),
+                title: const Text('Auto sign-in to Google Drive'),
+                subtitle: const Text(
+                  'Reconnect to Drive on launch, and open the Google account '
+                  'picker automatically if no account is connected yet.',
+                ),
+                secondary: const Icon(Icons.login),
+              ),
+              SwitchListTile(
                 value: s.autoMobileBackup,
                 onChanged: (v) =>
                     settings.update(s.copyWith(autoMobileBackup: v)),

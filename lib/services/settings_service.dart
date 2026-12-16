@@ -24,6 +24,7 @@ class Settings {
     this.maxConcurrentUploads = 3,
     this.mobileDataLimitMb = 0,
     this.themeMode = AppThemeMode.system,
+    this.autoDriveSignIn = true,
     this.categories = const {
       FileCategory.videos,
       FileCategory.images,
@@ -74,6 +75,11 @@ class Settings {
   /// System (the default) follows whatever the OS is set to.
   final AppThemeMode themeMode;
 
+  /// Sign in to Google Drive on launch without waiting for a tap on
+  /// "Connect Google Drive". On by default; turned off when the user presses
+  /// Disconnect or cancels the account picker, so DriveSync never nags.
+  final bool autoDriveSignIn;
+
   final Set<FileCategory> categories;
 
   bool get isAuto => mode == SyncMode.auto;
@@ -90,6 +96,7 @@ class Settings {
     int? maxConcurrentUploads,
     int? mobileDataLimitMb,
     AppThemeMode? themeMode,
+    bool? autoDriveSignIn,
     Set<FileCategory>? categories,
   }) => Settings(
     mode: mode ?? this.mode,
@@ -104,6 +111,7 @@ class Settings {
     maxConcurrentUploads: maxConcurrentUploads ?? this.maxConcurrentUploads,
     mobileDataLimitMb: mobileDataLimitMb ?? this.mobileDataLimitMb,
     themeMode: themeMode ?? this.themeMode,
+    autoDriveSignIn: autoDriveSignIn ?? this.autoDriveSignIn,
     categories: categories ?? this.categories,
   );
 }
@@ -123,6 +131,7 @@ class SettingsService extends ChangeNotifier {
   static const _kMobileLimit = 'dv.mobileDataLimitMb';
   static const _kThemeMode = 'dv.themeMode';
   static const _kCategories = 'dv.categories';
+  static const _kAutoSignIn = 'dv.autoDriveSignIn';
 
   final SharedPreferences _prefs;
   Settings _settings;
@@ -153,6 +162,7 @@ class SettingsService extends ChangeNotifier {
               .where((m) => m.name == p.getString(_kThemeMode))
               .firstOrNull ??
           defaults.themeMode,
+      autoDriveSignIn: p.getBool(_kAutoSignIn) ?? defaults.autoDriveSignIn,
       categories: names == null
           ? defaults.categories
           : names
@@ -180,6 +190,7 @@ class SettingsService extends ChangeNotifier {
       _prefs.setInt(_kConcurrency, next.maxConcurrentUploads),
       _prefs.setInt(_kMobileLimit, next.mobileDataLimitMb),
       _prefs.setString(_kThemeMode, next.themeMode.name),
+      _prefs.setBool(_kAutoSignIn, next.autoDriveSignIn),
       _prefs.setStringList(
         _kCategories,
         next.categories.map((c) => c.name).toList(),
