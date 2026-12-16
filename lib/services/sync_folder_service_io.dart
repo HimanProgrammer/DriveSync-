@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:googleapis/drive/v3.dart' as gdrive;
@@ -455,40 +456,10 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     }
   }
 
-  Future<Map<String, _LocalFile>> _scanLocal(Directory dir, String root) async {
-    final out = <String, _LocalFile>{};
-    if (!dir.existsSync()) return out;
-    final queue = <Directory>[dir];
-    while (queue.isNotEmpty) {
-      final current = queue.removeLast();
-      List<FileSystemEntity> entries;
-      try {
-        entries = current.listSync(followLinks: false);
-      } on FileSystemException {
-        continue;
-      }
-      for (final e in entries) {
-        final name = p.basename(e.path);
-        if (_skipNames.contains(name.toLowerCase())) continue;
-        if (name.endsWith(_tempSuffix)) continue;
-        if (e is Directory) {
-          queue.add(e);
-        } else if (e is File) {
-          FileStat stat;
-          try {
-            stat = e.statSync();
-          } on FileSystemException {
-            continue;
-          }
-          final relative = p.relative(e.path, from: root).replaceAll(r'\', '/');
-          out[relative] = _LocalFile(
-            modifiedMs: stat.modified.millisecondsSinceEpoch,
-            size: stat.size,
-          );
-        }
-      }
-    }
-    return out;
+  // The walk runs in a background isolate so a big folder never blocks the UI.
+  Future<Map<String, _LocalFile>> _scanLocal(Directory dir, String root) {
+    final path = dir.path;
+    return Isolate.run(() => _scanLocalSync(path, root));
   }
 
   Future<Map<String, gdrive.File>> _scanRemote(
@@ -564,3 +535,40 @@ class DateFormatStamp {
     return '${n.year}-${two(n.month)}-${two(n.day)} ${two(n.hour)}-${two(n.minute)}';
   }
 }
+
+Map<String, _LocalFile> _scanLocalSync(String dirPath, String root) {
+  final dir = Directory(dirPath);
+    final out = <String, _LocalFile>{};
+    if (!dir.existsSync()) return out;
+    final queue = <Directory>[dir];
+    while (queue.isNotEmpty) {
+      final current = queue.removeLast();
+      List<FileSystemEntity> entries;
+      try {
+        entries = current.listSync(followLinks: false);
+      } on FileSystemException {
+        continue;
+      }
+      for (final e in entries) {
+        final name = p.basename(e.path);
+        if (_skipNames.contains(name.toLowerCase())) continue;
+        if (name.endsWith(_tempSuffix)) continue;
+        if (e is Directory) {
+          queue.add(e);
+        } else if (e is File) {
+          FileStat stat;
+          try {
+            stat = e.statSync();
+          } on FileSystemException {
+            continue;
+          }
+          final relative = p.relative(e.path, from: root).replaceAll(r'\', '/');
+          out[relative] = _LocalFile(
+            modifiedMs: stat.modified.millisecondsSinceEpoch,
+            size: stat.size,
+          );
+        }
+      }
+    }
+    return out;
+  }
