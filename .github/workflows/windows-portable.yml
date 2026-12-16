@@ -1,0 +1,80 @@
+# Builds a portable Windows DriveSync (no installer) and publishes it as a
+# GitHub Release. Download link that always points at the newest build:
+#   https://github.com/HimanProgrammer/DriveSync-/releases/latest/download/DriveSync-Windows-Portable.zip
+#
+# One-time setup — repo Settings -> Secrets and variables -> Actions, add:
+#   DV_DESKTOP_CLIENT_ID      (Google Cloud OAuth client, type "Desktop app")
+#   DV_DESKTOP_CLIENT_SECRET  (same client's secret)
+#   DV_WEB_CLIENT_ID          (optional, web build only)
+name: Windows portable build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check OAuth secrets
+        shell: bash
+        env:
+          ID: ${{ secrets.DV_DESKTOP_CLIENT_ID }}
+          SECRET: ${{ secrets.DV_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if [ -z "$ID" ] || [ -z "$SECRET" ]; then
+            echo "::error::Add DV_DESKTOP_CLIENT_ID and DV_DESKTOP_CLIENT_SECRET in repo Settings > Secrets > Actions, or the exe cannot connect to Google Drive."
+            exit 1
+          fi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Windows release
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter build windows --release \
+            --dart-define=DV_DESKTOP_CLIENT_ID="${{ secrets.DV_DESKTOP_CLIENT_ID }}" \
+            --dart-define=DV_DESKTOP_CLIENT_SECRET="${{ secrets.DV_DESKTOP_CLIENT_SECRET }}" \
+            --dart-define=DV_WEB_CLIENT_ID="${{ secrets.DV_WEB_CLIENT_ID }}"
+
+      # The Release folder is already portable: drivesync.exe + its DLLs and
+      # data folder. The VC++ runtime DLLs are copied in so it also runs on a
+      # fresh PC without installing anything.
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $out = "build/windows/x64/runner/Release"
+          $sys = "$env:WINDIR\System32"
+          foreach ($dll in "msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll") {
+            if (Test-Path "$sys\$dll") { Copy-Item "$sys\$dll" $out }
+          }
+          New-Item -ItemType Directory -Force -Path dist/DriveSync | Out-Null
+          Copy-Item -Recurse "$out\*" dist/DriveSync
+          Compress-Archive -Path dist/DriveSync -DestinationPath DriveSync-Windows-Portable.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DriveSync-Windows-Portable
+          path: DriveSync-Windows-Portable.zip
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-build-${{ github.run_number }}
+          name: DriveSync for Windows (build ${{ github.run_number }})
+          make_latest: true
+          body: |
+            Portable — no installation. Download the zip, extract it, double-click **drivesync.exe**.
+            On first launch DriveSync opens Google sign-in in your browser automatically; after that it reconnects on its own.
+          files: DriveSync-Windows-Portable.zip

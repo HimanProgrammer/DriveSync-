@@ -181,9 +181,24 @@ class AppState extends ChangeNotifier {
     }
     try {
       final client = await _auth.signInSilently();
-      if (client != null) await _useClient(client);
+      if (client != null) {
+        await _useClient(client);
+        return;
+      }
     } catch (e) {
       debugPrint('DriveSync: silent sign-in skipped: $e');
+    }
+    // No saved session (first launch, or the token was revoked). Unless the
+    // user opted out, open Google sign-in straight away instead of waiting
+    // for a tap on "Connect Google Drive": the account picker on Android, the
+    // browser consent page on Windows (once — the refresh token is cached, so
+    // later launches are silent). Web is skipped: browsers block sign-in
+    // popups that were not started by a click.
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.windows) &&
+        settings.value.autoDriveSignIn) {
+      await _interactiveSignIn(auto: true);
     }
   }
 
@@ -197,19 +212,39 @@ class AppState extends ChangeNotifier {
     busy = true;
     notifyListeners();
     try {
+      await _interactiveSignIn(auto: false);
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Shows Google sign-in. [auto] is true when DriveSync opened it on launch
+  /// rather than the user tapping Connect.
+  Future<void> _interactiveSignIn({required bool auto}) async {
+    try {
       final client = await _auth.signIn();
       if (client == null) {
-        error = 'Sign-in was cancelled.';
+        // Cancelling the picker counts as "not now": stop auto-opening it.
+        if (auto) {
+          await settings.update(
+            settings.value.copyWith(autoDriveSignIn: false),
+          );
+        } else {
+          error = 'Sign-in was cancelled.';
+        }
       } else {
         await _useClient(client);
+        if (!settings.value.autoDriveSignIn) {
+          await settings.update(
+            settings.value.copyWith(autoDriveSignIn: true),
+          );
+        }
       }
     } on DriveAuthException catch (e) {
       error = e.message;
     } catch (e) {
       error = 'Could not connect to Google Drive: $e';
-    } finally {
-      busy = false;
-      notifyListeners();
     }
   }
 
@@ -240,6 +275,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> disconnectDrive() async {
+    // A deliberate Disconnect must stick across restarts.
+    await settings.update(settings.value.copyWith(autoDriveSignIn: false));
     await _auth.signOut();
     drive = null;
     quota = null;
