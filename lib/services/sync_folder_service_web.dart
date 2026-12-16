@@ -35,6 +35,34 @@ class WebSyncFolderService extends ChangeNotifier implements SyncFolderService {
   int get pendingCount => 0;
 
   @override
+  bool get filesOnDemand => false;
+
+  @override
+  Future<void> setFilesOnDemand(bool value) async {}
+
+  @override
+  List<SyncFileRecord> get files => const [];
+
+  @override
+  Future<String> ensureLocal(String relativePath) =>
+      throw UnsupportedError('Sync Folder is not available on web.');
+
+  @override
+  Future<void> freeUpSpace(String relativePath) async {}
+
+  @override
+  Future<int> freeUpAll() async => 0;
+
+  @override
+  Future<void> setPinned(String relativePath, bool pinned) async {}
+
+  @override
+  Future<List<String>> pendingUploads() async => const [];
+
+  @override
+  Future<void> deleteEverywhere(String relativePath) async {}
+
+  @override
   void attachDrive(DriveService? drive) {}
 
   @override

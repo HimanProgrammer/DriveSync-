@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:googleapis/drive/v3.dart' as gdrive;
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:watcher/watcher.dart';
 
 import '../models/sync_folder_models.dart';
@@ -31,6 +32,20 @@ const _tempSuffix = '.drivesync.tmp';
 /// swept away rather than sitting there taking up space indefinitely.
 const _staleTempAge = Duration(hours: 1);
 
+const _kFilesOnDemand = 'sync_folder.files_on_demand';
+
+/// Runs async jobs one after another, so a sync pass and a user action
+/// ("open", "free up space") never edit the manifest at the same time.
+class _Mutex {
+  Future<void> _last = Future.value();
+  Future<T> run<T>(Future<T> Function() job) {
+    final prev = _last;
+    final done = Completer<void>();
+    _last = done.future;
+    return prev.then((_) => job()).whenComplete(done.complete);
+  }
+}
+
 /// See [SyncFolderService] for the behavioural contract. Active on Windows
 /// desktop and Android; other IO targets report [isSupported] == false and
 /// refuse [enable].
@@ -49,6 +64,35 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
   int _pendingCount = 0;
   final List<SyncFolderEvent> _events = [];
   Map<String, SyncFileRecord> _manifest = {};
+  final _mutex = _Mutex();
+  bool _filesOnDemand = true;
+
+  IoSyncFolderService() {
+    SharedPreferences.getInstance().then((prefs) {
+      _filesOnDemand = prefs.getBool(_kFilesOnDemand) ?? true;
+      notifyListeners();
+    });
+  }
+
+  @override
+  bool get filesOnDemand => _filesOnDemand;
+
+  @override
+  Future<void> setFilesOnDemand(bool value) async {
+    _filesOnDemand = value;
+    notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kFilesOnDemand, value);
+    // Turning it off downloads every online-only file on the next pass.
+    unawaited(syncNow());
+  }
+
+  @override
+  List<SyncFileRecord> get files => _manifest.values.toList()
+    ..sort(
+      (a, b) =>
+          a.relativePath.toLowerCase().compareTo(b.relativePath.toLowerCase()),
+    );
 
   @override
   bool get isSupported => !kIsWeb && (Platform.isWindows || Platform.isAndroid);
@@ -140,11 +184,20 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
   @override
   Future<void> syncNow() async {
     if (!_enabled || _syncing) return;
+    _syncing = true;
+    notifyListeners();
+    await _mutex.run(_syncPass);
+  }
+
+  Future<void> _syncPass() async {
     final drive = _drive;
     final localPath = _localPath;
-    if (drive == null || localPath == null) return;
+    if (!_enabled || drive == null || localPath == null) {
+      _syncing = false;
+      notifyListeners();
+      return;
+    }
 
-    _syncing = true;
     _lastError = null;
     notifyListeners();
 
@@ -163,15 +216,24 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
         final l = local[path];
         final r = remote[path];
         final prior = _manifest[path];
-        final updated = await _resolveOne(
-          drive: drive,
-          localPath: localPath,
-          relativePath: path,
-          localFile: l,
-          remoteFile: r,
-          prior: prior,
-        );
-        if (updated != null) nextManifest[path] = updated;
+        try {
+          var updated = await _resolveOne(
+            drive: drive,
+            localPath: localPath,
+            relativePath: path,
+            localFile: l,
+            remoteFile: r,
+            prior: prior,
+          );
+          if (updated != null && prior?.pinned == true) {
+            updated = updated.copyWith(pinned: true);
+          }
+          if (updated != null) nextManifest[path] = updated;
+        } catch (e) {
+          // One bad file must not stop the whole pass; keep what we knew.
+          _log(path, SyncFolderAction.unchanged, error: e.toString());
+          if (prior != null) nextManifest[path] = prior;
+        }
       }
 
       _manifest = nextManifest;
@@ -203,6 +265,71 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     // Present nowhere: nothing to do, drop from the manifest.
     if (localFile == null && remoteFile == null) return null;
 
+    // ── Files On-Demand ────────────────────────────────────────────────
+    if (prior != null && prior.onlineOnly) {
+      if (remoteFile == null) {
+        // Deleted in Drive. Nothing was ever on disk, so nothing to remove —
+        // unless a new local file now sits at that name, which is new data.
+        if (localFile == null) {
+          _log(relativePath, SyncFolderAction.deleteLocal);
+          return null;
+        }
+        return _upload(
+          drive,
+          localPath,
+          relativePath,
+          SyncFolderAction.uploadNew,
+        );
+      }
+      if (localFile == null) {
+        // The normal online-only state: missing locally on purpose.
+        if (prior.pinned || !_filesOnDemand) {
+          return _download(
+            drive,
+            localPath,
+            relativePath,
+            remoteFile,
+            SyncFolderAction.downloadNew,
+          );
+        }
+        return prior.copyWith(
+          remoteId: remoteFile.id,
+          remoteModifiedMs: remoteModifiedMs,
+          remoteSize: remoteSize,
+        );
+      }
+      // A local file appeared at an online-only path (downloaded outside
+      // the app, or copied in). Same size → it's the same file.
+      if (localFile.size == remoteSize) {
+        return SyncFileRecord(
+          relativePath: relativePath,
+          localModifiedMs: localFile.modifiedMs,
+          localSize: localFile.size,
+          remoteId: remoteFile.id,
+          remoteModifiedMs: remoteModifiedMs,
+          remoteSize: remoteSize,
+        );
+      }
+      // Different content: treat it as a local edit of that file.
+      prior = prior.copyWith(localModifiedMs: -1, onlineOnly: false);
+    }
+
+    // First time this path is seen on both sides with matching size: it's
+    // already the same file, not a conflict.
+    if (prior == null &&
+        localFile != null &&
+        remoteFile != null &&
+        localFile.size == remoteSize) {
+      return SyncFileRecord(
+        relativePath: relativePath,
+        localModifiedMs: localFile.modifiedMs,
+        localSize: localFile.size,
+        remoteId: remoteFile.id,
+        remoteModifiedMs: remoteModifiedMs,
+        remoteSize: remoteSize,
+      );
+    }
+
     // New on one side only.
     if (localFile != null && remoteFile == null && prior?.remoteId == null) {
       return _upload(
@@ -215,6 +342,16 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     if (remoteFile != null &&
         localFile == null &&
         prior?.localModifiedMs == null) {
+      if (_filesOnDemand) {
+        _log(relativePath, SyncFolderAction.madeOnlineOnly);
+        return SyncFileRecord(
+          relativePath: relativePath,
+          remoteId: remoteFile.id,
+          remoteModifiedMs: remoteModifiedMs,
+          remoteSize: remoteSize,
+          onlineOnly: true,
+        );
+      }
       return _download(
         drive,
         localPath,
@@ -228,7 +365,7 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     if (localFile == null &&
         remoteFile != null &&
         prior?.localModifiedMs != null) {
-      await drive.delete(remoteFile.id!);
+      await drive.trash(remoteFile.id!);
       _log(relativePath, SyncFolderAction.deleteRemote);
       return null;
     }
@@ -281,23 +418,150 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
       return _resolveConflict(drive, localPath, relativePath, remoteFile);
     }
 
-    // First time this path has ever been seen on both sides (no prior
-    // record) with matching size: treat as already the same file rather than
-    // a conflict.
-    if (localFile != null &&
-        remoteFile != null &&
-        localFile.size == remoteSize) {
-      return SyncFileRecord(
-        relativePath: relativePath,
-        localModifiedMs: localFile.modifiedMs,
-        localSize: localFile.size,
-        remoteId: remoteFile.id,
-        remoteModifiedMs: remoteModifiedMs,
-        remoteSize: remoteSize,
+    return prior;
+  }
+
+  // ── User actions (Files On-Demand) ─────────────────────────────────
+
+  @override
+  Future<String> ensureLocal(String relativePath) => _mutex.run(() async {
+    final drive = _requireDrive();
+    final root = _localPath!;
+    final abs = p.join(root, relativePath);
+    final rec = _manifest[relativePath];
+    if (File(abs).existsSync()) return abs;
+    if (rec?.remoteId == null) {
+      throw StateError('"$relativePath" is not in Drive or on this device.');
+    }
+    final remote = await drive.getFileMeta(rec!.remoteId!);
+    final updated = await _download(
+      drive,
+      root,
+      relativePath,
+      remote,
+      SyncFolderAction.downloadedOnOpen,
+    );
+    _manifest[relativePath] = updated.copyWith(pinned: rec.pinned);
+    await _saveManifest();
+    notifyListeners();
+    return abs;
+  });
+
+  @override
+  Future<void> freeUpSpace(String relativePath) => _mutex.run(() async {
+    await _freeUpOne(relativePath);
+    await _saveManifest();
+    notifyListeners();
+  });
+
+  @override
+  Future<int> freeUpAll() => _mutex.run(() async {
+    var freed = 0;
+    for (final rec in _manifest.values.toList()) {
+      if (rec.onlineOnly || rec.pinned || rec.remoteId == null) continue;
+      try {
+        freed += await _freeUpOne(rec.relativePath);
+      } catch (e) {
+        _log(rec.relativePath, SyncFolderAction.freedUpSpace, error: '$e');
+      }
+    }
+    await _saveManifest();
+    notifyListeners();
+    return freed;
+  });
+
+  @override
+  Future<void> setPinned(String relativePath, bool pinned) async {
+    await _mutex.run(() async {
+      final rec = _manifest[relativePath];
+      if (rec == null) return;
+      _manifest[relativePath] = rec.copyWith(pinned: pinned);
+      await _saveManifest();
+      notifyListeners();
+    });
+    if (pinned) await ensureLocal(relativePath);
+  }
+
+  @override
+  Future<List<String>> pendingUploads() async {
+    final root = _localPath;
+    if (root == null) return const [];
+    final local = await _scanLocal(Directory(root), root);
+    final out = <String>[];
+    local.forEach((path, f) {
+      final rec = _manifest[path];
+      if (rec == null ||
+          rec.remoteId == null ||
+          (!rec.onlineOnly && rec.localModifiedMs != f.modifiedMs)) {
+        out.add(path);
+      }
+    });
+    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return out;
+  }
+
+  @override
+  Future<void> deleteEverywhere(String relativePath) => _mutex.run(() async {
+    final drive = _requireDrive();
+    var rec = _manifest[relativePath];
+    final file = File(p.join(_localPath!, relativePath));
+    // Never delete permanently: a file Drive doesn't have yet is uploaded
+    // first, so it can land in Drive's trash and be restored from there.
+    if (rec?.remoteId == null && file.existsSync()) {
+      rec = await _upload(
+        drive,
+        _localPath!,
+        relativePath,
+        SyncFolderAction.uploadNew,
       );
     }
+    if (rec?.remoteId != null) await drive.trash(rec!.remoteId!);
+    if (file.existsSync()) await file.delete();
+    _manifest.remove(relativePath);
+    _log(relativePath, SyncFolderAction.deleteRemote);
+    await _saveManifest();
+    notifyListeners();
+  });
 
-    return prior;
+  /// Returns the bytes released. Uploads first if the local copy has
+  /// changes Drive doesn't have yet, so freeing up space never loses data.
+  Future<int> _freeUpOne(String relativePath) async {
+    final drive = _requireDrive();
+    final root = _localPath!;
+    var rec = _manifest[relativePath];
+    final file = File(p.join(root, relativePath));
+    if (rec == null || rec.onlineOnly || !file.existsSync()) return 0;
+    final stat = file.statSync();
+    if (rec.remoteId == null ||
+        stat.modified.millisecondsSinceEpoch != rec.localModifiedMs) {
+      rec = await _upload(
+        drive,
+        root,
+        relativePath,
+        rec.remoteId == null
+            ? SyncFolderAction.uploadNew
+            : SyncFolderAction.uploadChanged,
+        existingFileId: rec.remoteId,
+      );
+    }
+    await file.delete();
+    _manifest[relativePath] = SyncFileRecord(
+      relativePath: relativePath,
+      remoteId: rec.remoteId,
+      remoteModifiedMs: rec.remoteModifiedMs,
+      remoteSize: rec.remoteSize,
+      onlineOnly: true,
+    );
+    _log(relativePath, SyncFolderAction.freedUpSpace);
+    return stat.size;
+  }
+
+  DriveService _requireDrive() {
+    final drive = _drive;
+    if (drive == null || _localPath == null) {
+      throw StateError('Connect Google Drive and turn on Sync Folder first.');
+    }
+    return drive;
   }
 
   Future<SyncFileRecord> _upload(
