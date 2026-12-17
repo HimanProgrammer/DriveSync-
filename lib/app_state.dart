@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'models/sim_models.dart';
 import 'models/storage_models.dart';
 import 'services/background_work.dart';
+import 'services/cloud_optimizer.dart';
 import 'services/connectivity_service.dart';
 import 'services/drive_auth.dart';
 import 'services/drive_service.dart';
@@ -50,6 +51,8 @@ class AppState extends ChangeNotifier {
       connectivity: link,
       onNewMedia: _handleNewMedia,
     );
+    optimizer = CloudOptimizer(sync: sync, settings: settings);
+    optimizer.addListener(notifyListeners);
 
     // Offline-first: show the last known numbers immediately, before any scan.
     scans.addAll(cache.scans());
@@ -73,8 +76,11 @@ class AppState extends ChangeNotifier {
 
   /// Keeps work going (with a progress notification) when minimised.
   final BackgroundWork _background = BackgroundWork();
-  void _mirrorToBackground() =>
-      _background.update(sync: sync.status, scan: progress);
+  void _mirrorToBackground() => _background.update(
+    sync: sync.status,
+    scan: progress,
+    optimizing: optimizer.running ? optimizer.status : null,
+  );
 
   final SettingsService settings;
   final OfflineCache _cache;
@@ -85,6 +91,35 @@ class AppState extends ChangeNotifier {
   final SyncFolderService syncFolder;
   late final SyncEngine sync;
   late final MediaBackupService media;
+  late final CloudOptimizer optimizer;
+  Timer? _optimizeTimer;
+
+  /// Spare time = Drive connected, nothing uploading or scanning, online and
+  /// not on mobile data.
+  bool get isIdleForOptimize =>
+      sync.isConnected &&
+      !sync.status.running &&
+      progress == null &&
+      !link.isOffline &&
+      !link.isMetered;
+
+  void _scheduleOptimizer() {
+    _optimizeTimer?.cancel();
+    // Cheap check every 10 min; the optimizer itself runs at most every 6 h.
+    _optimizeTimer = Timer.periodic(
+      const Duration(minutes: 10),
+      (_) => optimizer.maybeRun(idle: () => isIdleForOptimize),
+    );
+    Timer(
+      const Duration(minutes: 2),
+      () => optimizer.maybeRun(idle: () => isIdleForOptimize),
+    );
+  }
+
+  /// "Optimize now" from Settings (still pauses if a backup starts).
+  Future<void> optimizeNow() => optimizer.run(
+    idle: () => sync.isConnected && !sync.status.running && progress == null,
+  );
 
   List<VolumeInfo> volumes = const [];
   VolumeInfo? selected;
@@ -125,6 +160,7 @@ class AppState extends ChangeNotifier {
       await refreshCarrier();
       await _restoreDriveSession();
       if (settings.value.autoMobileBackup) media.start();
+      _scheduleOptimizer();
     } catch (e) {
       error = 'Startup failed: $e';
     } finally {
@@ -313,6 +349,9 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     removeListener(_mirrorToBackground);
+    _optimizeTimer?.cancel();
+    optimizer.removeListener(notifyListeners);
+    optimizer.dispose();
     _background.dispose();
     _scanSub?.cancel();
     sync.removeListener(notifyListeners);

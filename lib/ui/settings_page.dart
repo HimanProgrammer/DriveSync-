@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../models/storage_models.dart';
 import '../services/settings_service.dart';
+import 'cleanup_page.dart';
 import 'sync_folder_page.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -144,10 +145,9 @@ class SettingsPage extends StatelessWidget {
                   leading: Icon(Icons.shield_outlined, color: scheme.primary),
                   title: const Text('Check uploaded, then delete the file'),
                   subtitle: const Text(
-                    'Not available — DriveSync never deletes files or '
-                    'folders on this device, on any platform. Backed-up '
-                    'files stay right where they are in addition to the '
-                    'copy now in Drive.',
+                    'Not available here — the web version cannot reach '
+                    'files on your device. Backed-up files stay where they '
+                    'are in addition to the copy in Drive.',
                   ),
                 )
               else ...[
@@ -236,6 +236,8 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
         ),
+        const SizedBox(height: 16),
+        const _SmartOptimizeCard(),
         const SizedBox(height: 16),
         Card(
           child: Column(
@@ -522,4 +524,97 @@ class SegmentedButtonRow extends StatelessWidget {
       onSelectionChanged: (sel) => onChanged(sel.first),
     ),
   );
+}
+
+/// Smart Optimize: tidies Drive in spare time (sort by type, remove
+/// duplicates, compress photos) and lines up files to free space locally.
+class _SmartOptimizeCard extends StatelessWidget {
+  const _SmartOptimizeCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final settings = state.settings;
+    final s = settings.value;
+    final opt = state.optimizer;
+    final pending = state.sync.pendingDeletions.length;
+
+    String when(DateTime t) {
+      final d = DateTime.now().difference(t);
+      if (d.inMinutes < 1) return 'just now';
+      if (d.inHours < 1) return '${d.inMinutes} min ago';
+      if (d.inDays < 1) return '${d.inHours} h ago';
+      return '${d.inDays} day(s) ago';
+    }
+
+    return Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            value: s.smartOptimize,
+            onChanged: (v) => settings.update(s.copyWith(smartOptimize: v)),
+            secondary: const Icon(Icons.auto_fix_high_outlined),
+            title: const Text('Smart Optimize'),
+            subtitle: const Text(
+              'In spare time on Wi-Fi: sorts uploads into "By type" folders '
+              '(Photos, Videos, Documents…), moves duplicate copies to Drive '
+              'trash, and lists backed-up files you can free up — folder by '
+              'folder. Pauses whenever a backup or scan starts.',
+            ),
+          ),
+          SwitchListTile(
+            value: s.compressPhotos,
+            onChanged: (v) => settings.update(s.copyWith(compressPhotos: v)),
+            secondary: const Icon(Icons.photo_size_select_large_outlined),
+            title: const Text('Compress large photos'),
+            subtitle: const Text(
+              'Shrinks JPEGs over 1.5 MB (max 3000 px, high quality) before '
+              'upload and in Drive, saving space. Slight quality loss. '
+              'Videos are not compressed.',
+            ),
+          ),
+          ListTile(
+            leading: opt.running
+                ? const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.history_toggle_off),
+            title: Text(opt.running ? 'Optimizing…' : 'Last optimize'),
+            subtitle: Text(
+              opt.running
+                  ? (opt.status ?? '')
+                  : opt.lastRun == null
+                  ? (opt.lastSummary ?? 'Not run yet.')
+                  : '${when(opt.lastRun!)} — ${opt.lastSummary ?? ''}',
+            ),
+            trailing: opt.running
+                ? TextButton(onPressed: opt.stop, child: const Text('Stop'))
+                : TextButton(
+                    onPressed: state.sync.isConnected ? state.optimizeNow : null,
+                    child: const Text('Optimize now'),
+                  ),
+          ),
+          if (pending > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: FilledButton.tonalIcon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => Scaffold(
+                      appBar: AppBar(title: const Text('Free up space')),
+                      body: const CleanupPage(),
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.cleaning_services_outlined),
+                label: Text('Free up space · review $pending file(s)'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

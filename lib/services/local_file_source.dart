@@ -15,6 +15,9 @@ abstract class LocalFileSource {
   bool get canDeleteLocalFiles;
 
   Future<int> lengthOf(String path);
+
+  /// Whether the local file is still there (false on web).
+  Future<bool> exists(String path);
   Stream<List<int>> openRead(String path);
   Future<void> delete(String path);
   String mimeTypeFor(String path);

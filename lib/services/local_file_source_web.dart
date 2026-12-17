@@ -14,6 +14,9 @@ class WebFileSource implements LocalFileSource {
       throw UnsupportedError('The web build cannot read local paths.');
 
   @override
+  Future<bool> exists(String path) async => false;
+
+  @override
   Stream<List<int>> openRead(String path) =>
       throw UnsupportedError('The web build cannot read local paths.');
 
