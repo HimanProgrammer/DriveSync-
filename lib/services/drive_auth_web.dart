@@ -59,7 +59,7 @@ class GoogleSignInAuth implements DriveAuth {
     // canAccessScopes() exists only on web; on Android it throws
     // UnimplementedError, and the scopes passed to GoogleSignIn are already
     // requested during sign-in there.
-    if (kIsWeb && !await _signIn.canAccessScopes(DriveConfig.scopes)) {
+    if (kIsWeb && !await _hasDriveScope()) {
       if (!await _signIn.requestScopes(DriveConfig.scopes)) {
         throw DriveAuthException(
           'DriveSync needs permission to manage the files it creates in your '
@@ -78,6 +78,15 @@ class GoogleSignInAuth implements DriveAuth {
       photoUrl: user.photoUrl,
     );
     return client;
+  }
+
+  /// Never lets a platform without canAccessScopes() break sign-in.
+  Future<bool> _hasDriveScope() async {
+    try {
+      return await _signIn.canAccessScopes(DriveConfig.scopes);
+    } on UnimplementedError {
+      return true;
+    }
   }
 
   @override
