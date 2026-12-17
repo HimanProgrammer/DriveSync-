@@ -155,7 +155,8 @@ class _HistoryPageState extends State<HistoryPage> {
                     icon: const Icon(Icons.refresh, size: 18),
                     label: Text('Retry all ${failedInView.length} failed'),
                   ),
-                const Spacer(),
+                // No Spacer here: a Spacer inside a Wrap crashes the screen
+                // (WrapParentData is not FlexParentData).
                 TextButton.icon(
                   onPressed: () => _confirmClear(context, state),
                   icon: const Icon(Icons.delete_outline, size: 18),
