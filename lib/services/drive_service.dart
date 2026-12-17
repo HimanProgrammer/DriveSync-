@@ -183,14 +183,36 @@ class DriveService {
   /// bucket. Used to skip re-uploads and to resolve replacements.
   Future<drive.File?> findBySourcePath(String sourcePath) async {
     final escaped = sourcePath.replaceAll(r"\", r"\\").replaceAll("'", r"\'");
+    const fields = 'files(id,name,size,modifiedTime,appProperties)';
     final found = await _api.files.list(
       q:
           "appProperties has { key='dvSourcePath' and value='$escaped' } "
           'and trashed = false',
-      $fields: 'files(id,name,size,modifiedTime)',
+      $fields: fields,
       pageSize: 1,
     );
-    return found.files?.isNotEmpty == true ? found.files!.first : null;
+    if (found.files?.isNotEmpty == true) return found.files!.first;
+    // Smart Optimize may have trashed this path's copy as a duplicate of an
+    // identical file; the kept copy carries an alias key for it.
+    final alias = await _api.files.list(
+      q:
+          "appProperties has { key='${aliasKey(sourcePath)}' and value='1' } "
+          'and trashed = false',
+      $fields: fields,
+      pageSize: 1,
+    );
+    return alias.files?.isNotEmpty == true ? alias.files!.first : null;
+  }
+
+  /// Short, stable appProperties key standing for a source path (FNV-1a).
+  static String aliasKey(String sourcePath) {
+    var h = 0x811c9dc5;
+    for (final c in sourcePath.codeUnits) {
+      h ^= c;
+      // h * 16777619, kept exact on the web (JS numbers) as well as native.
+      h = (((h << 24) & 0xffffffff) + h * 0x193) & 0xffffffff;
+    }
+    return 'dva_${h.toRadixString(16).padLeft(8, '0')}';
   }
 
   Future<void> delete(String fileId) => _api.files.delete(fileId);
@@ -341,6 +363,105 @@ class DriveService {
       } while (pageToken != null);
     }
     out.sort((a, b) => b.modifiedTime.compareTo(a.modifiedTime));
+    return out;
+  }
+
+  // ------------------------------------------------------ smart optimize
+
+  static const _folderMime = 'application/vnd.google-apps.folder';
+  static const _shortcutMime = 'application/vnd.google-apps.shortcut';
+
+  /// Every real file DriveSync created (no folders, no shortcuts), with the
+  /// checksum and size needed to spot duplicates. `drive.file` scope means
+  /// this never includes the user's other Drive files.
+  Future<List<drive.File>> listAppFiles() async {
+    final out = <drive.File>[];
+    String? pageToken;
+    do {
+      final page = await _api.files.list(
+        q:
+            "trashed = false and mimeType != '$_folderMime' "
+            "and mimeType != '$_shortcutMime'",
+        $fields:
+            'nextPageToken,files(id,name,size,md5Checksum,createdTime,'
+            'mimeType,appProperties)',
+        orderBy: 'createdTime',
+        pageSize: 500,
+        pageToken: pageToken,
+      );
+      out.addAll(page.files ?? const <drive.File>[]);
+      pageToken = page.nextPageToken;
+    } while (pageToken != null);
+    return out;
+  }
+
+  /// DriveSync's own shortcuts (the "By type" view), with their targets.
+  Future<List<drive.File>> listShortcuts() async {
+    final out = <drive.File>[];
+    String? pageToken;
+    do {
+      final page = await _api.files.list(
+        q: "trashed = false and mimeType = '$_shortcutMime'",
+        $fields: 'nextPageToken,files(id,shortcutDetails(targetId))',
+        pageSize: 500,
+        pageToken: pageToken,
+      );
+      out.addAll(page.files ?? const <drive.File>[]);
+      pageToken = page.nextPageToken;
+    } while (pageToken != null);
+    return out;
+  }
+
+  /// `DriveSync/By type/<typeName>`.
+  Future<String> ensureByTypeFolder(String typeName) async {
+    final root = await _ensureFolder(DriveConfig.rootFolderName, null);
+    final byType = await _ensureFolder('By type', root);
+    return _ensureFolder(typeName, byType);
+  }
+
+  /// A shortcut to [targetId] inside [parentId]. The original file stays put
+  /// in its mirrored folder, so restores and re-upload checks keep working.
+  Future<void> createShortcut({
+    required String targetId,
+    required String parentId,
+    required String name,
+  }) => _api.files.create(
+    drive.File()
+      ..name = name
+      ..mimeType = _shortcutMime
+      ..parents = [parentId]
+      ..shortcutDetails = (drive.FileShortcutDetails()..targetId = targetId),
+    $fields: 'id',
+  );
+
+  /// Adds/overwrites keys in a file's appProperties (other keys are kept).
+  Future<void> setAppProperties(String fileId, Map<String, String> props) =>
+      _api.files.update(drive.File()..appProperties = props, fileId);
+
+  /// Replaces a file's bytes (new revision) and merges [props] in.
+  Future<void> replaceContent({
+    required String fileId,
+    required List<int> bytes,
+    required String mimeType,
+    Map<String, String>? props,
+  }) => _api.files.update(
+    drive.File()..appProperties = props,
+    fileId,
+    uploadMedia: drive.Media(
+      Stream.value(bytes),
+      bytes.length,
+      contentType: mimeType,
+    ),
+  );
+
+  /// Downloads a whole file into memory — only used for photos being
+  /// recompressed, which are capped in size by the caller.
+  Future<List<int>> downloadBytes(String fileId) async {
+    final stream = await downloadFile(fileId);
+    final out = <int>[];
+    await for (final chunk in stream) {
+      out.addAll(chunk);
+    }
     return out;
   }
 }

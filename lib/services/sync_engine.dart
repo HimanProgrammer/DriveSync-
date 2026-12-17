@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:googleapis/drive/v3.dart' as gdrive;
 
 import '../models/storage_models.dart';
 import '../models/sync_models.dart';
+import 'photo_compressor.dart';
 import 'connectivity_service.dart';
 import 'drive_service.dart';
 import 'local_file_source.dart';
@@ -115,7 +117,7 @@ class SyncEngine extends ChangeNotifier {
 
   bool get isConnected => _drive != null;
 
-  /// False on Android and web — see [LocalFileSource.canDeleteLocalFiles].
+  /// False on web — see [LocalFileSource.canDeleteLocalFiles].
   bool get canDeleteLocalFiles => _files.canDeleteLocalFiles;
 
   SyncStatus get status => SyncStatus(
@@ -347,7 +349,11 @@ class SyncEngine extends ChangeNotifier {
       // place — not worth failing the whole task over.
     }
     final priorSize = int.tryParse(prior?.size ?? '');
-    if (prior != null && priorSize == task.file.bytes) {
+    // A compressed photo is smaller in Drive than on disk; its original size
+    // is kept in dvOrigSize so it isn't re-uploaded every run.
+    final priorOrig = int.tryParse(prior?.appProperties?['dvOrigSize'] ?? '');
+    if (prior != null &&
+        (priorSize == task.file.bytes || priorOrig == task.file.bytes)) {
       // Same path, same size: already in Drive, nothing to send.
       task.state = SyncTaskState.skipped;
       _persistQueue();
@@ -365,19 +371,36 @@ class SyncEngine extends ChangeNotifier {
         folderSegments,
       );
       if (_cancelled) throw StateError('Upload cancelled');
-      final length = await _files.lengthOf(task.file.path);
+      var length = await _files.lengthOf(task.file.path);
+      var content = _files.openRead(task.file.path);
+      final props = <String, String>{
+        'dvSourcePath': task.file.path,
+        'dvDevice': deviceFolder,
+        'dvCategory': task.file.category.name,
+        'dvOrigSize': '$length',
+      };
+      if (settings.value.compressPhotos &&
+          PhotoCompressor.isCandidate(task.file.name, length)) {
+        final original = await _readAll(content);
+        final smaller = await PhotoCompressor.compress(original);
+        final bytes = smaller ?? original;
+        if (smaller != null) props['dvCompressed'] = '1';
+        length = bytes.length;
+        content = Stream.value(bytes);
+      }
       final result = await drive.upload(
         name: task.file.name,
         length: length,
-        content: _countingStream(task, _files.openRead(task.file.path)),
+        content: _countingStream(task, content),
         parentId: parentId,
         mimeType: _files.mimeTypeFor(task.file.path),
-        existingFileId: prior?.id,
-        appProperties: {
-          'dvSourcePath': task.file.path,
-          'dvDevice': deviceFolder,
-          'dvCategory': task.file.category.name,
-        },
+        // Only replace in place when that Drive file really came from this
+        // path (not an identical file kept by Smart Optimize's de-duplication).
+        existingFileId:
+            prior?.appProperties?['dvSourcePath'] == task.file.path
+            ? prior?.id
+            : null,
+        appProperties: props,
       );
       task.driveFileId = result.fileId;
       task.uploadedBytes = task.file.bytes;
@@ -434,6 +457,36 @@ class SyncEngine extends ChangeNotifier {
       _persistQueue();
     }
     notifyListeners();
+  }
+
+  static Future<Uint8List> _readAll(Stream<List<int>> source) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in source) {
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  }
+
+  Future<bool> localExists(String path) async {
+    try {
+      return await _files.exists(path);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// The Drive connection, for maintenance jobs like Smart Optimize.
+  DriveService? get drive => _drive;
+
+  /// Offers a backed-up file for "free up space" review (Cleanup page).
+  /// Nothing is deleted until the user confirms there.
+  bool offerForCleanup(SyncTask task) {
+    if (_pendingDeletions.any((t) => t.file.path == task.file.path)) {
+      return false;
+    }
+    _pendingDeletions.add(task);
+    notifyListeners();
+    return true;
   }
 
   /// The user chose to delete this uploaded file's local copy.
