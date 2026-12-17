@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:googleapis/drive/v3.dart' as gdrive;
@@ -202,9 +203,9 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     notifyListeners();
 
     try {
-      await _cleanupStaleTempFiles(Directory(localPath));
+      await _inBackground(_cleanupStaleTempFilesSync, localPath);
       final rootId = await drive.ensureSyncFolder(const []);
-      final local = await _scanLocal(Directory(localPath), localPath);
+      final local = await _inBackground(_scanLocalSync, localPath);
       final remote = await _scanRemote(drive, rootId, '');
 
       final allPaths = {...local.keys, ...remote.keys, ..._manifest.keys};
@@ -486,7 +487,7 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
   Future<List<String>> pendingUploads() async {
     final root = _localPath;
     if (root == null) return const [];
-    final local = await _scanLocal(Directory(root), root);
+    final local = await _inBackground(_scanLocalSync, root);
     final out = <String>[];
     local.forEach((path, f) {
       final rec = _manifest[path];
@@ -687,74 +688,6 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     if (_events.length > 200) _events.removeRange(200, _events.length);
   }
 
-  /// Deletes any `.drivesync.tmp` file older than [_staleTempAge] — the
-  /// remains of a download that never finished. Never touches anything else,
-  /// so this stays purely a cleanup of DriveSync's own scratch files.
-  Future<void> _cleanupStaleTempFiles(Directory dir) async {
-    if (!dir.existsSync()) return;
-    final cutoff = DateTime.now().subtract(_staleTempAge);
-    final queue = <Directory>[dir];
-    while (queue.isNotEmpty) {
-      final current = queue.removeLast();
-      List<FileSystemEntity> entries;
-      try {
-        entries = current.listSync(followLinks: false);
-      } on FileSystemException {
-        continue;
-      }
-      for (final e in entries) {
-        if (e is Directory) {
-          queue.add(e);
-        } else if (e is File && e.path.endsWith(_tempSuffix)) {
-          try {
-            if (e.statSync().modified.isBefore(cutoff)) {
-              await e.delete();
-            }
-          } on FileSystemException {
-            // Already gone, or briefly locked — either way, next pass
-            // catches it.
-          }
-        }
-      }
-    }
-  }
-
-  Future<Map<String, _LocalFile>> _scanLocal(Directory dir, String root) async {
-    final out = <String, _LocalFile>{};
-    if (!dir.existsSync()) return out;
-    final queue = <Directory>[dir];
-    while (queue.isNotEmpty) {
-      final current = queue.removeLast();
-      List<FileSystemEntity> entries;
-      try {
-        entries = current.listSync(followLinks: false);
-      } on FileSystemException {
-        continue;
-      }
-      for (final e in entries) {
-        final name = p.basename(e.path);
-        if (_skipNames.contains(name.toLowerCase())) continue;
-        if (name.endsWith(_tempSuffix)) continue;
-        if (e is Directory) {
-          queue.add(e);
-        } else if (e is File) {
-          FileStat stat;
-          try {
-            stat = e.statSync();
-          } on FileSystemException {
-            continue;
-          }
-          final relative = p.relative(e.path, from: root).replaceAll(r'\', '/');
-          out[relative] = _LocalFile(
-            modifiedMs: stat.modified.millisecondsSinceEpoch,
-            size: stat.size,
-          );
-        }
-      }
-    }
-    return out;
-  }
-
   Future<Map<String, gdrive.File>> _scanRemote(
     DriveService drive,
     String folderId,
@@ -812,6 +745,84 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     _debounce?.cancel();
     super.dispose();
   }
+}
+
+/// Top-level so the closure sent to the isolate captures only [arg] — a
+/// closure inside a method would drag along non-sendable locals (the Drive
+/// client) and fail.
+Future<R> _inBackground<R>(R Function(String) fn, String arg) =>
+    Isolate.run(() => fn(arg));
+
+// Run in a background isolate (pure dart:io) so big folders never freeze
+// the UI.
+/// Deletes any `.drivesync.tmp` file older than [_staleTempAge] — the
+/// remains of a download that never finished. Never touches anything else,
+/// so this stays purely a cleanup of DriveSync's own scratch files.
+void _cleanupStaleTempFilesSync(String root) {
+  final dir = Directory(root);
+  if (!dir.existsSync()) return;
+  final cutoff = DateTime.now().subtract(_staleTempAge);
+  final queue = <Directory>[dir];
+  while (queue.isNotEmpty) {
+    final current = queue.removeLast();
+    List<FileSystemEntity> entries;
+    try {
+      entries = current.listSync(followLinks: false);
+    } on FileSystemException {
+      continue;
+    }
+    for (final e in entries) {
+      if (e is Directory) {
+        queue.add(e);
+      } else if (e is File && e.path.endsWith(_tempSuffix)) {
+        try {
+          if (e.statSync().modified.isBefore(cutoff)) {
+            e.deleteSync();
+          }
+        } on FileSystemException {
+          // Already gone, or briefly locked — either way, next pass
+          // catches it.
+        }
+      }
+    }
+  }
+}
+
+Map<String, _LocalFile> _scanLocalSync(String root) {
+  final dir = Directory(root);
+  final out = <String, _LocalFile>{};
+  if (!dir.existsSync()) return out;
+  final queue = <Directory>[dir];
+  while (queue.isNotEmpty) {
+    final current = queue.removeLast();
+    List<FileSystemEntity> entries;
+    try {
+      entries = current.listSync(followLinks: false);
+    } on FileSystemException {
+      continue;
+    }
+    for (final e in entries) {
+      final name = p.basename(e.path);
+      if (_skipNames.contains(name.toLowerCase())) continue;
+      if (name.endsWith(_tempSuffix)) continue;
+      if (e is Directory) {
+        queue.add(e);
+      } else if (e is File) {
+        FileStat stat;
+        try {
+          stat = e.statSync();
+        } on FileSystemException {
+          continue;
+        }
+        final relative = p.relative(e.path, from: root).replaceAll(r'\', '/');
+        out[relative] = _LocalFile(
+          modifiedMs: stat.modified.millisecondsSinceEpoch,
+          size: stat.size,
+        );
+      }
+    }
+  }
+  return out;
 }
 
 class _LocalFile {
