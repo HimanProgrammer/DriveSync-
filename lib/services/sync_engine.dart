@@ -27,6 +27,16 @@ class SyncEngine extends ChangeNotifier {
     for (final entry in _cache.queue()) {
       _tasks.add(SyncTask(file: entry));
     }
+    for (final c in _cache.deleteCandidates()) {
+      _pendingDeletions.add(
+        SyncTask(
+          file: c.file,
+          state: SyncTaskState.done,
+          uploadedBytes: c.file.bytes,
+          driveFileId: c.driveFileId,
+        ),
+      );
+    }
     connectivity.addListener(_onLinkChanged);
   }
 
@@ -83,6 +93,42 @@ class SyncEngine extends ChangeNotifier {
   /// on. Oldest first, so the UI can work through them one at a time.
   final List<SyncTask> _pendingDeletions = [];
   List<SyncTask> get pendingDeletions => List.unmodifiable(_pendingDeletions);
+
+  void _persistDeletions() => _cache.saveDeleteCandidates([
+    for (final t in _pendingDeletions)
+      (file: t.file, driveFileId: t.driveFileId),
+  ]);
+
+  /// Files uploaded in the run that just finished, waiting for the
+  /// "Delete from phone: Now / Later" popup. Empty once it's been shown.
+  final List<SyncTask> _justUploaded = [];
+  List<SyncTask> get askToFreeSpace => List.unmodifiable(_justUploaded);
+  void freeSpacePromptShown() {
+    _justUploaded.clear();
+    notifyListeners();
+  }
+
+  /// True when a backup is waiting because there's no Wi-Fi: the UI asks
+  /// "Upload now on mobile data, or later on Wi-Fi?".
+  bool _needsMobileDataChoice = false;
+  bool get needsMobileDataChoice => _needsMobileDataChoice;
+
+  /// Set for one run when the user picks "Upload now" on mobile data.
+  bool _mobileDataApproved = false;
+
+  /// "Upload now" on the mobile-data question.
+  Future<void> uploadOnMobileDataNow() async {
+    _needsMobileDataChoice = false;
+    _mobileDataApproved = true;
+    final folder = _deviceFolder;
+    if (folder != null) await run(deviceFolder: folder);
+  }
+
+  /// "Later": wait for Wi-Fi (the queue is kept; it starts on its own).
+  void waitForWifi() {
+    _needsMobileDataChoice = false;
+    notifyListeners();
+  }
 
   /// Paused holds the in-flight upload's byte stream open (mid-file) and
   /// blocks the next file from starting, without losing queue position —
@@ -216,7 +262,19 @@ class SyncEngine extends ChangeNotifier {
     }
 
     _deviceFolder = deviceFolder;
-    final link = connectivity.canUpload(wifiOnly: settings.value.wifiOnly);
+    final link = connectivity.canUpload(
+      wifiOnly: settings.value.wifiOnly && !_mobileDataApproved,
+    );
+    if (!link.allowed &&
+        connectivity.isMetered &&
+        _tasks.any((t) => !t.isFinished)) {
+      // On mobile data with "Wi-Fi only" on: ask instead of silently waiting.
+      _deferred = true;
+      _needsMobileDataChoice = true;
+      _message = 'No Wi-Fi — upload now on mobile data, or wait for Wi-Fi?';
+      notifyListeners();
+      return;
+    }
     if (!link.allowed) {
       // Not a failure: the queue is durable and we retry when the link allows.
       _deferred = true;
@@ -225,6 +283,7 @@ class SyncEngine extends ChangeNotifier {
       return;
     }
 
+    _needsMobileDataChoice = false;
     _running = true;
     _cancelled = false;
     _message = 'Preparing…';
@@ -317,6 +376,8 @@ class SyncEngine extends ChangeNotifier {
     } finally {
       _running = false;
       _cancelled = false;
+      // "Upload now on mobile data" covers this run only; ask again next time.
+      _mobileDataApproved = false;
       notifyListeners();
     }
   }
@@ -395,13 +456,16 @@ class SyncEngine extends ChangeNotifier {
         ),
       );
 
-      if (deleteLocal && !task.protectedFromDeletion) {
-        if (settings.value.confirmBeforeDelete) {
-          // Held for the UI to ask about — see pendingDeletions.
-          _pendingDeletions.add(task);
-        } else {
+      if (_files.canDeleteLocalFiles && !task.protectedFromDeletion) {
+        if (deleteLocal && !settings.value.confirmBeforeDelete) {
+          // The user switched on "delete automatically, no prompt".
           await _files.delete(task.file.path);
           _freed += task.file.bytes;
+        } else {
+          // Ask: "Delete from phone: Now / Later" when the run finishes.
+          _pendingDeletions.add(task);
+          _justUploaded.add(task);
+          _persistDeletions();
         }
       }
 
@@ -437,36 +501,53 @@ class SyncEngine extends ChangeNotifier {
   }
 
   /// The user chose to delete this uploaded file's local copy.
+  /// Refuses to delete a phone copy that changed after it was uploaded —
+  /// the Drive copy would then be out of date.
+  Future<void> _safeDelete(SyncTask task) async {
+    final now = await _files.lengthOf(task.file.path);
+    if (now != task.file.bytes) {
+      throw StateError('it changed after uploading, so it was kept');
+    }
+    await _files.delete(task.file.path);
+  }
+
   Future<void> confirmDelete(SyncTask task) async {
     try {
-      await _files.delete(task.file.path);
+      await _safeDelete(task);
       _freed += task.file.bytes;
     } catch (e) {
       task.error = 'Uploaded, but could not delete the local copy: $e';
     }
     _pendingDeletions.remove(task);
+    _persistDeletions();
     notifyListeners();
   }
 
   /// The user chose to keep this uploaded file's local copy.
   void keepFile(SyncTask task) {
     _pendingDeletions.remove(task);
+    _persistDeletions();
     notifyListeners();
   }
 
   /// Deletes several uploaded files' local copies at once — the bulk form of
   /// [confirmDelete], for a "Delete selected" action over the review list.
-  Future<void> confirmDeleteMany(Iterable<SyncTask> tasks) async {
+  /// Returns how many phone copies were actually deleted.
+  Future<int> confirmDeleteMany(Iterable<SyncTask> tasks) async {
+    var deleted = 0;
     for (final task in tasks.toList()) {
       try {
-        await _files.delete(task.file.path);
+        await _safeDelete(task);
+        deleted++;
         _freed += task.file.bytes;
       } catch (e) {
         task.error = 'Uploaded, but could not delete the local copy: $e';
       }
       _pendingDeletions.remove(task);
     }
+    _persistDeletions();
     notifyListeners();
+    return deleted;
   }
 
   /// Keeps several uploaded files' local copies at once — the bulk form of
@@ -475,6 +556,7 @@ class SyncEngine extends ChangeNotifier {
     for (final task in tasks.toList()) {
       _pendingDeletions.remove(task);
     }
+    _persistDeletions();
     notifyListeners();
   }
 

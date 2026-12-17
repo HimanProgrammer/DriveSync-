@@ -20,6 +20,7 @@ class OfflineCache {
   static const _kHistory = 'dv.history';
   static const _kMeteredBytes = 'dv.meteredBytesUsed';
   static const _kMeteredCycle = 'dv.meteredCycle';
+  static const _kDeleteCandidates = 'dv.deleteCandidates';
 
   /// Cap so the log can't grow without bound on a device that backs up for
   /// years; oldest entries drop off first.
@@ -101,6 +102,35 @@ class OfflineCache {
       return [
         for (final m in (jsonDecode(raw) as List).cast<Map<String, dynamic>>())
           FileEntry.fromJson(m),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // ------------------------------------------- uploaded, still on the phone
+
+  /// Files already safe in Drive whose phone copy the user chose to deal with
+  /// "later" — kept across restarts so the Free up space list isn't lost.
+  Future<void> saveDeleteCandidates(
+    List<({FileEntry file, String? driveFileId})> items,
+  ) => _prefs.setString(
+    _kDeleteCandidates,
+    jsonEncode([
+      for (final i in items) {'file': i.file.toJson(), 'id': i.driveFileId},
+    ]),
+  );
+
+  List<({FileEntry file, String? driveFileId})> deleteCandidates() {
+    final raw = _prefs.getString(_kDeleteCandidates);
+    if (raw == null) return const [];
+    try {
+      return [
+        for (final m in (jsonDecode(raw) as List).cast<Map<String, dynamic>>())
+          (
+            file: FileEntry.fromJson(m['file'] as Map<String, dynamic>),
+            driveFileId: m['id'] as String?,
+          ),
       ];
     } catch (_) {
       return const [];

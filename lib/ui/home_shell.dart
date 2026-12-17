@@ -66,6 +66,8 @@ class _HomeShellState extends State<HomeShell> {
     // The auto-mode choice waits until the tour is out of the way so the two
     // overlays never compete for the screen.
     if (!_showTour) _maybePromptForAutoMode(state);
+    _maybeAskMobileData(state);
+    _maybeAskFreeSpace(state);
 
     final pages = [
       const DashboardPage(),
@@ -145,6 +147,104 @@ class _HomeShellState extends State<HomeShell> {
 
   /// Auto mode is opt-in and the choice is asked for exactly once, before any
   /// file is uploaded — never silently enabled.
+  bool _mobileDialogOpen = false;
+  bool _freeSpaceDialogOpen = false;
+
+  /// "No Wi-Fi: upload now on mobile data, or later on Wi-Fi?"
+  void _maybeAskMobileData(AppState state) {
+    if (_mobileDialogOpen || !state.sync.needsMobileDataChoice) return;
+    _mobileDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final pending = state.sync.status.pendingCount;
+      final now = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (c) => AlertDialog(
+          icon: const Icon(Icons.signal_cellular_alt),
+          title: const Text('No Wi-Fi'),
+          content: Text(
+            'Upload $pending file(s) now using mobile data, or wait and '
+            'upload later on Wi-Fi?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Later (Wi-Fi)'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Upload now'),
+            ),
+          ],
+        ),
+      );
+      _mobileDialogOpen = false;
+      if (now == true) {
+        await state.sync.uploadOnMobileDataNow();
+      } else {
+        state.sync.waitForWifi();
+      }
+    });
+  }
+
+  /// After a backup finishes: "Delete these from your phone: Now / Later?"
+  void _maybeAskFreeSpace(AppState state) {
+    final batch = state.sync.askToFreeSpace;
+    if (_freeSpaceDialogOpen || batch.isEmpty || state.sync.status.running) {
+      return;
+    }
+    _freeSpaceDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final tasks = List.of(batch);
+      state.sync.freeSpacePromptShown();
+      final bytes = tasks.fold<int>(0, (a, t) => a + t.file.bytes);
+      final mb = bytes / (1024 * 1024);
+      final size = mb >= 1024
+          ? '${(mb / 1024).toStringAsFixed(1)} GB'
+          : '${mb.toStringAsFixed(mb < 10 ? 1 : 0)} MB';
+      final now = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          icon: const Icon(Icons.cloud_done_outlined),
+          title: const Text('Upload complete'),
+          content: Text(
+            '${tasks.length} file(s) ($size) are now safe in Google Drive.\n\n'
+            'Delete them from this phone to free up space? You can also do '
+            'this later from the Backup tab.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Delete now'),
+            ),
+          ],
+        ),
+      );
+      _freeSpaceDialogOpen = false;
+      if (now == true) {
+        final deleted = await state.sync.confirmDeleteMany(tasks);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              deleted == tasks.length
+                  ? 'Freed $size — files deleted from this phone.'
+                  : 'Deleted $deleted of ${tasks.length}. The rest changed '
+                        'after uploading or could not be deleted, so they '
+                        'were kept.',
+            ),
+          ),
+        );
+      }
+    });
+  }
+
   void _maybePromptForAutoMode(AppState state) {
     if (_promptScheduled || state.busy || !state.needsAutoModePrompt) return;
     _promptScheduled = true;

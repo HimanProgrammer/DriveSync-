@@ -42,12 +42,11 @@ class IoFileSource implements LocalFileSource {
   @override
   bool get canReadLocalFiles => true;
 
-  // DriveSync backs files up but never deletes them locally, on any
-  // platform — desktop included. The "check uploaded, then delete" setting
-  // exists in the Settings model for a possible future opt-in, but nothing
-  // in the app currently offers a way past this.
+  // Deleting the phone copy only ever happens after a confirmed upload, and
+  // only when the user says so (the "Delete from phone: Now / Later" prompt,
+  // or the auto-delete setting they switched on themselves).
   @override
-  bool get canDeleteLocalFiles => false;
+  bool get canDeleteLocalFiles => true;
 
   @override
   Future<int> lengthOf(String path) => File(path).length();
