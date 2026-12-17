@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'models/sim_models.dart';
 import 'models/storage_models.dart';
+import 'services/background_work.dart';
 import 'services/connectivity_service.dart';
 import 'services/drive_auth.dart';
 import 'services/drive_service.dart';
@@ -67,7 +68,13 @@ class AppState extends ChangeNotifier {
     settings.addListener(_onSettingsChanged);
     link.addListener(notifyListeners);
     this.syncFolder.addListener(notifyListeners);
+    addListener(_mirrorToBackground);
   }
+
+  /// Keeps work going (with a progress notification) when minimised.
+  final BackgroundWork _background = BackgroundWork();
+  void _mirrorToBackground() =>
+      _background.update(sync: sync.status, scan: progress);
 
   final SettingsService settings;
   final OfflineCache _cache;
@@ -305,6 +312,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    removeListener(_mirrorToBackground);
+    _background.dispose();
     _scanSub?.cancel();
     sync.removeListener(notifyListeners);
     media.removeListener(notifyListeners);
