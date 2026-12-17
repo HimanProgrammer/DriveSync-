@@ -69,6 +69,30 @@ class _BackupPageState extends State<BackupPage> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
+        if (state.needsStorageAccess) ...[
+          Card(
+            color: Theme.of(context).colorScheme.errorContainer,
+            child: ListTile(
+              leading: const Icon(Icons.folder_off_outlined),
+              title: Text(
+                !state.storageGranted
+                    ? 'DriveSync can\'t see your photos and files'
+                    : 'DriveSync can only see photos and videos',
+              ),
+              subtitle: Text(
+                !state.storageGranted
+                    ? 'Allow access, or nothing can be backed up.'
+                    : 'Turn on "All files access" to also back up documents, '
+                          'archives and downloads.',
+              ),
+              trailing: FilledButton(
+                onPressed: () => state.requestStorageAccess(force: true),
+                child: const Text('Allow'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(18),

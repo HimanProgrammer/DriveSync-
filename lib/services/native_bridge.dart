@@ -92,6 +92,26 @@ class NativeBridge {
     }
   }
 
+  Future<bool> _bool(String method) async {
+    if (!_supported) return true;
+    try {
+      return await _channel.invokeMethod<bool>(method) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return true;
+    }
+  }
+
+  /// Whether photo/video read access is granted (always true off Android).
+  Future<bool> hasStoragePermission() => _bool('hasStoragePermission');
+
+  /// Android 11+ "All files access" — needed for documents and archives.
+  Future<bool> hasAllFilesAccess() => _bool('hasAllFilesAccess');
+
+  /// Opens the system "All files access" screen. Returns true if already on.
+  Future<bool> requestAllFilesAccess() => _bool('requestAllFilesAccess');
+
   /// Starts or updates the foreground "working in background" notification.
   /// [progress] is 0..100, or -1 when unknown.
   Future<void> backgroundWorkUpdate({
