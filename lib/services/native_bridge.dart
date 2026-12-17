@@ -91,4 +91,36 @@ class NativeBridge {
       return false;
     }
   }
+
+  /// Starts or updates the foreground "working in background" notification.
+  /// [progress] is 0..100, or -1 when unknown.
+  Future<void> backgroundWorkUpdate({
+    required String title,
+    required String text,
+    int progress = -1,
+  }) async {
+    if (!_supported) return;
+    try {
+      await _channel.invokeMethod('backgroundWorkUpdate', {
+        'title': title,
+        'text': text,
+        'progress': progress,
+      });
+    } on PlatformException {
+      // Best effort: work still runs while the app is open.
+    } on MissingPluginException {
+      // Older native side.
+    }
+  }
+
+  Future<void> backgroundWorkStop() async {
+    if (!_supported) return;
+    try {
+      await _channel.invokeMethod('backgroundWorkStop');
+    } on PlatformException {
+      // ignore
+    } on MissingPluginException {
+      // ignore
+    }
+  }
 }

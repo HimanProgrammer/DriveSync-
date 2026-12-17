@@ -29,9 +29,24 @@ class MainActivity : FlutterActivity() {
         const val CHANNEL = "drivesync/native"
         const val REQ_PHONE = 4101
         const val REQ_STORAGE = 4102
+        const val REQ_NOTIFICATIONS = 4103
     }
 
     private var pendingPermission: MethodChannel.Result? = null
+    private var askedNotifications = false
+
+    /** Android 13+: the progress notification needs this; ask once per launch. */
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || askedNotifications) return
+        askedNotifications = true
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFICATIONS
+            )
+        }
+    }
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -50,6 +65,26 @@ class MainActivity : FlutterActivity() {
             "requestPhonePermission" ->
                 requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE, result)
             "requestStoragePermission" -> requestStorage(result)
+            "backgroundWorkUpdate" -> {
+                ensureNotificationPermission()
+                try {
+                    BackgroundWorkService.update(
+                        applicationContext,
+                        call.argument<String>("title") ?: "DriveSync",
+                        call.argument<String>("text") ?: "",
+                        call.argument<Int>("progress") ?: -1
+                    )
+                    result.success(true)
+                } catch (e: Exception) {
+                    // e.g. ForegroundServiceStartNotAllowedException: work
+                    // still runs while the app is open, just not minimised.
+                    result.success(false)
+                }
+            }
+            "backgroundWorkStop" -> {
+                BackgroundWorkService.stop(applicationContext)
+                result.success(true)
+            }
             else -> result.notImplemented()
         }
     }

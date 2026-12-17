@@ -108,40 +108,43 @@ class _DemoTourState extends State<DemoTour> {
   @override
   Widget build(BuildContext context) {
     final step = kTourSteps[_step];
-    final size = MediaQuery.sizeOf(context);
     final destinationCount = kTourSteps.length;
 
-    // Ballpark anchor for the arrow: evenly spaced along the bottom bar, or
-    // evenly spaced down the rail. Good enough for a five-item nav without
-    // needing GlobalKeys on every destination.
-    final Offset anchor = widget.wide
-        ? Offset(56, 96.0 + step.targetIndex * 72)
-        : Offset(
-            (size.width / destinationCount) * (step.targetIndex + 0.5),
-            size.height - 78,
-          );
-
     return Positioned.fill(
-      child: Stack(
-        children: [
-          // Dim the app behind the tour without hiding it — the highlighted
-          // tab is already showing through via onStepChanged.
-          ModalBarrier(
-            dismissible: false,
-            color: Colors.black.withValues(alpha: 0.45),
-          ),
-          _Arrow(anchor: anchor, pointingDown: !widget.wide),
-          _Callout(
-            step: step,
-            index: _step,
-            total: kTourSteps.length,
-            wide: widget.wide,
-            anchor: anchor,
-            onSkip: widget.onFinished,
-            onNext: () => _go(_step + 1),
-            onBack: _step == 0 ? null : () => _go(_step - 1),
-          ),
-        ],
+      // The tour lives in the Scaffold body, which ends ABOVE the bottom
+      // NavigationBar. Measure the body itself (not the whole screen) so the
+      // callout and arrow sit just above the bar instead of underneath it.
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final Offset anchor = widget.wide
+              ? Offset(56, 96.0 + step.targetIndex * 72)
+              : Offset(
+                  (box.maxWidth / destinationCount) * (step.targetIndex + 0.5),
+                  box.maxHeight,
+                );
+          return Stack(
+            children: [
+              // Dim the app behind the tour without hiding it — the
+              // highlighted tab is already showing through via onStepChanged.
+              ModalBarrier(
+                dismissible: false,
+                color: Colors.black.withValues(alpha: 0.45),
+              ),
+              _Arrow(anchor: anchor, pointingDown: !widget.wide),
+              _Callout(
+                step: step,
+                index: _step,
+                total: kTourSteps.length,
+                wide: widget.wide,
+                anchor: anchor,
+                area: Size(box.maxWidth, box.maxHeight),
+                onSkip: widget.onFinished,
+                onNext: () => _go(_step + 1),
+                onBack: _step == 0 ? null : () => _go(_step - 1),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -159,7 +162,7 @@ class _Arrow extends StatelessWidget {
       duration: const Duration(milliseconds: 350),
       curve: Curves.easeOutCubic,
       left: anchor.dx - size / 2,
-      top: pointingDown ? anchor.dy - size - 8 : anchor.dy + 8,
+      top: pointingDown ? anchor.dy - size - 4 : anchor.dy + 8,
       child: TweenAnimationBuilder<double>(
         tween: Tween(begin: 0, end: 1),
         duration: const Duration(milliseconds: 900),
@@ -191,6 +194,7 @@ class _Callout extends StatelessWidget {
     required this.total,
     required this.wide,
     required this.anchor,
+    required this.area,
     required this.onSkip,
     required this.onNext,
     required this.onBack,
@@ -201,33 +205,36 @@ class _Callout extends StatelessWidget {
   final int total;
   final bool wide;
   final Offset anchor;
+
+  /// Size of the area the tour is drawn in (the Scaffold body).
+  final Size area;
   final VoidCallback onSkip;
   final VoidCallback onNext;
   final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    const cardWidth = 300.0;
-    final left = wide
+    final cardWidth = (area.width - 32).clamp(200.0, 320.0);
+    final double left = wide
         ? anchor.dx + 44
-        : (anchor.dx - cardWidth / 2).clamp(
-            16.0,
-            size.width - cardWidth - 16.0,
-          );
-    final top = wide ? anchor.dy - 20 : anchor.dy - 210;
+        : (anchor.dx - cardWidth / 2).clamp(16.0, area.width - cardWidth - 16.0);
 
+    // Bottom-anchored on phones so the card grows upward and its buttons are
+    // never pushed under the navigation bar, whatever the font size.
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 350),
       curve: Curves.easeOutCubic,
       left: left,
-      top: top,
+      top: wide ? anchor.dy - 20 : null,
+      bottom: wide ? null : 48,
       width: cardWidth,
       child: Material(
         elevation: 8,
         borderRadius: BorderRadius.circular(16),
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        child: Padding(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: area.height - 64),
+          child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -264,6 +271,7 @@ class _Callout extends StatelessWidget {
               ),
             ],
           ),
+        ),
         ),
       ),
     );
