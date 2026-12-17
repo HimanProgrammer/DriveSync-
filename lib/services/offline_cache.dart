@@ -21,6 +21,7 @@ class OfflineCache {
   static const _kMeteredBytes = 'dv.meteredBytesUsed';
   static const _kMeteredCycle = 'dv.meteredCycle';
   static const _kDeleteCandidates = 'dv.deleteCandidates';
+  static const _kDeletionLog = 'dv.deletionLog';
 
   /// Cap so the log can't grow without bound on a device that backs up for
   /// years; oldest entries drop off first.
@@ -136,6 +137,36 @@ class OfflineCache {
       return const [];
     }
   }
+
+  /// Log for the "Deleted files" section: newest first, capped like history.
+  List<DeletionRecord> deletionLog() {
+    final raw = _prefs.getString(_kDeletionLog);
+    if (raw == null) return const [];
+    try {
+      return [
+        for (final m in (jsonDecode(raw) as List).cast<Map<String, dynamic>>())
+          DeletionRecord.fromJson(m),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> addDeletionRecords(List<DeletionRecord> records) async {
+    if (records.isEmpty) return;
+    final paths = records.map((r) => r.file.path).toSet();
+    // A newer decision about the same file replaces the older one.
+    final next = [
+      ...records,
+      ...deletionLog().where((r) => !paths.contains(r.file.path)),
+    ].take(_historyLimit * 2).toList();
+    await _prefs.setString(
+      _kDeletionLog,
+      jsonEncode([for (final r in next) r.toJson()]),
+    );
+  }
+
+  Future<void> clearDeletionLog() => _prefs.remove(_kDeletionLog);
 
   // ------------------------------------------------- mobile backup watermark
 

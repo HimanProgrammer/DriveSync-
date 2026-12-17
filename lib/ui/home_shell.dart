@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import 'backup_page.dart';
 import 'dashboard_page.dart';
+import 'deleted_files_page.dart';
 import 'files_page.dart';
 import 'history_page.dart';
 import 'settings_page.dart';
@@ -50,6 +51,11 @@ class _HomeShellState extends State<HomeShell> {
       label: 'History',
     ),
     NavigationDestination(
+      icon: Icon(Icons.delete_sweep_outlined),
+      selectedIcon: Icon(Icons.delete_sweep),
+      label: 'Deleted',
+    ),
+    NavigationDestination(
       icon: Icon(Icons.settings_outlined),
       selectedIcon: Icon(Icons.settings),
       label: 'Settings',
@@ -74,6 +80,7 @@ class _HomeShellState extends State<HomeShell> {
       const FilesPage(),
       const BackupPage(),
       const HistoryPage(),
+      const DeletedFilesPage(),
       const SettingsPage(),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 900;

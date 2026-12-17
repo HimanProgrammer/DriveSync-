@@ -94,6 +94,38 @@ class SyncEngine extends ChangeNotifier {
   final List<SyncTask> _pendingDeletions = [];
   List<SyncTask> get pendingDeletions => List.unmodifiable(_pendingDeletions);
 
+  /// Everything decided so far, newest first — the "Deleted files" section.
+  List<DeletionRecord> get deletionLog => _cache.deletionLog();
+
+  Future<void> _log(List<DeletionRecord> records) async {
+    await _cache.addDeletionRecords(records);
+    notifyListeners();
+  }
+
+  DeletionRecord _record(SyncTask t, PhoneCopyStatus s, [String? reason]) =>
+      DeletionRecord(
+        file: t.file,
+        status: s,
+        at: DateTime.now(),
+        driveFileId: t.driveFileId,
+        reason: reason,
+      );
+
+  /// Delete a phone copy that was "kept" (or failed) earlier.
+  Future<void> deleteFromRecord(DeletionRecord r) => confirmDelete(
+    SyncTask(
+      file: r.file,
+      state: SyncTaskState.done,
+      uploadedBytes: r.file.bytes,
+      driveFileId: r.driveFileId,
+    ),
+  );
+
+  Future<void> clearDeletionLog() async {
+    await _cache.clearDeletionLog();
+    notifyListeners();
+  }
+
   void _persistDeletions() => _cache.saveDeleteCandidates([
     for (final t in _pendingDeletions)
       (file: t.file, driveFileId: t.driveFileId),
@@ -459,8 +491,13 @@ class SyncEngine extends ChangeNotifier {
       if (_files.canDeleteLocalFiles && !task.protectedFromDeletion) {
         if (deleteLocal && !settings.value.confirmBeforeDelete) {
           // The user switched on "delete automatically, no prompt".
-          await _files.delete(task.file.path);
-          _freed += task.file.bytes;
+          try {
+            await _files.delete(task.file.path);
+            _freed += task.file.bytes;
+            await _log([_record(task, PhoneCopyStatus.deleted)]);
+          } catch (e) {
+            await _log([_record(task, PhoneCopyStatus.failed, '$e')]);
+          }
         } else {
           // Ask: "Delete from phone: Now / Later" when the run finishes.
           _pendingDeletions.add(task);
@@ -515,16 +552,23 @@ class SyncEngine extends ChangeNotifier {
     try {
       await _safeDelete(task);
       _freed += task.file.bytes;
+      await _log([_record(task, PhoneCopyStatus.deleted)]);
     } catch (e) {
       task.error = 'Uploaded, but could not delete the local copy: $e';
+      await _log([_record(task, PhoneCopyStatus.failed, _reason(e))]);
     }
     _pendingDeletions.remove(task);
     _persistDeletions();
     notifyListeners();
   }
 
+  String _reason(Object e) => e is StateError
+      ? e.message
+      : e.toString().replaceFirst('Exception: ', '');
+
   /// The user chose to keep this uploaded file's local copy.
   void keepFile(SyncTask task) {
+    _log([_record(task, PhoneCopyStatus.kept)]);
     _pendingDeletions.remove(task);
     _persistDeletions();
     notifyListeners();
@@ -535,25 +579,30 @@ class SyncEngine extends ChangeNotifier {
   /// Returns how many phone copies were actually deleted.
   Future<int> confirmDeleteMany(Iterable<SyncTask> tasks) async {
     var deleted = 0;
+    final log = <DeletionRecord>[];
     for (final task in tasks.toList()) {
       try {
         await _safeDelete(task);
         deleted++;
         _freed += task.file.bytes;
+        log.add(_record(task, PhoneCopyStatus.deleted));
       } catch (e) {
         task.error = 'Uploaded, but could not delete the local copy: $e';
+        log.add(_record(task, PhoneCopyStatus.failed, _reason(e)));
       }
       _pendingDeletions.remove(task);
     }
     _persistDeletions();
-    notifyListeners();
+    await _log(log);
     return deleted;
   }
 
   /// Keeps several uploaded files' local copies at once — the bulk form of
   /// [keepFile].
   void keepMany(Iterable<SyncTask> tasks) {
-    for (final task in tasks.toList()) {
+    final list = tasks.toList();
+    _log([for (final t in list) _record(t, PhoneCopyStatus.kept)]);
+    for (final task in list) {
       _pendingDeletions.remove(task);
     }
     _persistDeletions();

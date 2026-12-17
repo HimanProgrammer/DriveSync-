@@ -52,11 +52,19 @@ const kTourSteps = <TourStep>[
     arrowDirection: AxisDirection.down,
   ),
   TourStep(
+    title: 'Deleted',
+    body:
+        'Files that are safe in Drive, and whether their copy on this device '
+        'was deleted or not — as a list or a grid.',
+    targetIndex: 4,
+    arrowDirection: AxisDirection.down,
+  ),
+  TourStep(
     title: 'Settings',
     body:
         'Switch between Auto and Manual mode, and fine-tune what gets '
         'backed up automatically.',
-    targetIndex: 4,
+    targetIndex: 5,
     arrowDirection: AxisDirection.down,
   ),
 ];
@@ -217,7 +225,10 @@ class _Callout extends StatelessWidget {
     final cardWidth = (area.width - 32).clamp(200.0, 320.0);
     final double left = wide
         ? anchor.dx + 44
-        : (anchor.dx - cardWidth / 2).clamp(16.0, area.width - cardWidth - 16.0);
+        : (anchor.dx - cardWidth / 2).clamp(
+            16.0,
+            area.width - cardWidth - 16.0,
+          );
 
     // Bottom-anchored on phones so the card grows upward and its buttons are
     // never pushed under the navigation bar, whatever the font size.
@@ -235,43 +246,43 @@ class _Callout extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: area.height - 64),
           child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      step.title,
-                      style: Theme.of(context).textTheme.titleMedium,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        step.title,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                     ),
-                  ),
-                  Text(
-                    '${index + 1}/$total',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(step.body, style: Theme.of(context).textTheme.bodyMedium),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  TextButton(onPressed: onSkip, child: const Text('Skip')),
-                  const Spacer(),
-                  if (onBack != null)
-                    TextButton(onPressed: onBack, child: const Text('Back')),
-                  FilledButton(
-                    onPressed: onNext,
-                    child: Text(index + 1 == total ? 'Got it' : 'Next'),
-                  ),
-                ],
-              ),
-            ],
+                    Text(
+                      '${index + 1}/$total',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(step.body, style: Theme.of(context).textTheme.bodyMedium),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    TextButton(onPressed: onSkip, child: const Text('Skip')),
+                    const Spacer(),
+                    if (onBack != null)
+                      TextButton(onPressed: onBack, child: const Text('Back')),
+                    FilledButton(
+                      onPressed: onNext,
+                      child: Text(index + 1 == total ? 'Got it' : 'Next'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
         ),
       ),
     );

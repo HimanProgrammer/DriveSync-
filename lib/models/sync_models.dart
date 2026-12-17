@@ -134,3 +134,43 @@ class UploadRecord {
     succeeded: m['succeeded'] as bool? ?? true,
   );
 }
+
+/// What happened to an uploaded file's copy on this device.
+enum PhoneCopyStatus { deleted, kept, failed }
+
+/// One entry in the "Deleted files" section: a file that is safe in Drive,
+/// and whether its phone/PC copy was deleted, kept, or couldn't be deleted.
+class DeletionRecord {
+  const DeletionRecord({
+    required this.file,
+    required this.status,
+    required this.at,
+    this.driveFileId,
+    this.reason,
+  });
+
+  final FileEntry file;
+  final PhoneCopyStatus status;
+  final DateTime at;
+  final String? driveFileId;
+  final String? reason;
+
+  Map<String, dynamic> toJson() => {
+    'file': file.toJson(),
+    'status': status.name,
+    'at': at.toIso8601String(),
+    'id': driveFileId,
+    'reason': reason,
+  };
+
+  factory DeletionRecord.fromJson(Map<String, dynamic> m) => DeletionRecord(
+    file: FileEntry.fromJson(m['file'] as Map<String, dynamic>),
+    status: PhoneCopyStatus.values.firstWhere(
+      (s) => s.name == m['status'],
+      orElse: () => PhoneCopyStatus.kept,
+    ),
+    at: DateTime.tryParse(m['at'] as String? ?? '') ?? DateTime.now(),
+    driveFileId: m['id'] as String?,
+    reason: m['reason'] as String?,
+  );
+}
