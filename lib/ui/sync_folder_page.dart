@@ -224,13 +224,38 @@ class _SyncFolderPageState extends State<SyncFolderPage> {
   Future<void> _enable(AppState state) async {
     final path = _pathController.text.trim();
     if (path.isEmpty) return;
+    // A folder in shared storage needs "All files access" on Android 11+;
+    // without it Android refuses to create or read it (errno 13).
+    if (state.needsStorageAccess) {
+      await state.requestStorageAccess(force: true);
+      if (!mounted) return;
+      if (state.needsStorageAccess) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Turn on "All files access" for DriveSync, then come back and '
+              'switch Sync Folder on.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
     try {
       await state.syncFolder.enable(path);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not enable sync: $e')));
+      final denied = e.toString().contains('errno = 13');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            denied
+                ? 'Android blocked access to this folder. Allow "All files '
+                      'access" for DriveSync and try again.'
+                : 'Could not enable sync: $e',
+          ),
+        ),
+      );
     }
   }
 }
