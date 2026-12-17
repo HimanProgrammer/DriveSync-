@@ -40,6 +40,38 @@ abstract class SyncFolderService implements Listenable {
   /// each pass, non-empty only while `isSyncing`.
   int get pendingCount;
 
+  /// Files On-Demand (like OneDrive): when on, files that exist only in
+  /// Drive are listed but NOT downloaded — they take no space here until
+  /// opened. Local new/changed files still upload as normal. Defaults on.
+  bool get filesOnDemand;
+  Future<void> setFilesOnDemand(bool value);
+
+  /// Every file the Sync Folder knows about, on either side, sorted by path.
+  List<SyncFileRecord> get files;
+
+  /// Makes sure [relativePath] is on this device — downloading it from Drive
+  /// first if it's online-only — and returns its absolute local path, ready
+  /// to hand to the system "open with" handler.
+  Future<String> ensureLocal(String relativePath);
+
+  /// "Free up space": uploads any unsynced change first, then deletes the
+  /// local copy and keeps the file in Drive as online-only.
+  Future<void> freeUpSpace(String relativePath);
+
+  /// Frees up every downloaded, synced, non-pinned file. Returns the bytes
+  /// released.
+  Future<int> freeUpAll();
+
+  /// "Always keep on this device" on/off. Turning it on downloads the file.
+  Future<void> setPinned(String relativePath, bool pinned);
+
+  /// Local files Drive doesn't have yet (new, or changed since the last
+  /// upload) — what the next pass will upload. Scans the folder on call.
+  Future<List<String>> pendingUploads();
+
+  /// Deletes the file from this device AND from Drive.
+  Future<void> deleteEverywhere(String relativePath);
+
   void attachDrive(DriveService? drive);
 
   /// Turns syncing on for [localPath], creating it if it doesn't exist yet.

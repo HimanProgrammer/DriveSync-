@@ -195,6 +195,35 @@ class DriveService {
 
   Future<void> delete(String fileId) => _api.files.delete(fileId);
 
+  /// DriveSync's files sitting in Drive's trash. With the `drive.file` scope
+  /// this only ever lists files DriveSync made — never the user's other
+  /// trashed files.
+  Future<List<drive.File>> listTrash() async {
+    final out = <drive.File>[];
+    String? pageToken;
+    do {
+      final page = await _api.files.list(
+        q: "trashed = true and mimeType != 'application/vnd.google-apps.folder'",
+        $fields:
+            'nextPageToken,files(id,name,size,modifiedTime,trashedTime,mimeType)',
+        orderBy: 'modifiedTime desc',
+        pageSize: 200,
+        pageToken: pageToken,
+      );
+      out.addAll(page.files ?? const <drive.File>[]);
+      pageToken = page.nextPageToken;
+    } while (pageToken != null);
+    return out;
+  }
+
+  /// Takes a file back out of the trash.
+  Future<void> restore(String fileId) =>
+      _api.files.update(drive.File()..trashed = false, fileId);
+
+  /// Moves a file to Drive's trash (recoverable for 30 days).
+  Future<void> trash(String fileId) =>
+      _api.files.update(drive.File()..trashed = true, fileId);
+
   /// Finds or creates a folder by an exact path of names under `DriveSync`
   /// (no device segment) — the root the two-way Sync Folder mirrors, kept
   /// separate from the one-way backup's `DriveSync/<device>/…` tree.
@@ -225,6 +254,14 @@ class DriveService {
     } while (pageToken != null);
     return out;
   }
+
+  /// One file's current metadata (name, size, modified time).
+  Future<drive.File> getFileMeta(String fileId) async =>
+      await _api.files.get(
+            fileId,
+            $fields: 'id,name,size,modifiedTime,mimeType',
+          )
+          as drive.File;
 
   /// Streams a file's bytes straight from Drive.
   Future<Stream<List<int>>> downloadFile(String fileId) async {

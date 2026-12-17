@@ -9,6 +9,8 @@ class SyncFileRecord {
     this.remoteId,
     this.remoteModifiedMs,
     this.remoteSize,
+    this.onlineOnly = false,
+    this.pinned = false,
   });
 
   /// Path relative to the sync folder root, forward-slash separated so it's
@@ -22,8 +24,19 @@ class SyncFileRecord {
   final int? remoteModifiedMs;
   final int? remoteSize;
 
+  /// Files On-Demand: the file lives only in Drive. DriveSync knows about it
+  /// and shows it, but hasn't downloaded it — it costs no space on this
+  /// device until it's opened. A missing local copy is therefore expected,
+  /// never read as "deleted on this device".
+  final bool onlineOnly;
+
+  /// "Always keep on this device": downloaded and never freed up, even when
+  /// Files On-Demand is on.
+  final bool pinned;
+
   bool get existsLocally => localModifiedMs != null;
   bool get existsRemotely => remoteId != null;
+  String get name => relativePath.split('/').last;
 
   SyncFileRecord copyWith({
     Object? localModifiedMs = _sentinel,
@@ -31,6 +44,8 @@ class SyncFileRecord {
     Object? remoteId = _sentinel,
     Object? remoteModifiedMs = _sentinel,
     Object? remoteSize = _sentinel,
+    bool? onlineOnly,
+    bool? pinned,
   }) => SyncFileRecord(
     relativePath: relativePath,
     localModifiedMs: localModifiedMs == _sentinel
@@ -42,6 +57,8 @@ class SyncFileRecord {
         ? this.remoteModifiedMs
         : remoteModifiedMs as int?,
     remoteSize: remoteSize == _sentinel ? this.remoteSize : remoteSize as int?,
+    onlineOnly: onlineOnly ?? this.onlineOnly,
+    pinned: pinned ?? this.pinned,
   );
 
   Map<String, dynamic> toJson() => {
@@ -51,6 +68,8 @@ class SyncFileRecord {
     'remoteId': remoteId,
     'remoteModifiedMs': remoteModifiedMs,
     'remoteSize': remoteSize,
+    'onlineOnly': onlineOnly,
+    'pinned': pinned,
   };
 
   factory SyncFileRecord.fromJson(Map<String, dynamic> m) => SyncFileRecord(
@@ -60,6 +79,8 @@ class SyncFileRecord {
     remoteId: m['remoteId'] as String?,
     remoteModifiedMs: (m['remoteModifiedMs'] as num?)?.toInt(),
     remoteSize: (m['remoteSize'] as num?)?.toInt(),
+    onlineOnly: m['onlineOnly'] as bool? ?? false,
+    pinned: m['pinned'] as bool? ?? false,
   );
 }
 
@@ -73,6 +94,9 @@ enum SyncFolderAction {
   deleteLocal,
   deleteRemote,
   conflictKeepBoth,
+  madeOnlineOnly,
+  freedUpSpace,
+  downloadedOnOpen,
   unchanged,
 }
 
@@ -101,6 +125,9 @@ class SyncFolderEvent {
     SyncFolderAction.deleteLocal => 'Removed locally (deleted in Drive)',
     SyncFolderAction.deleteRemote => 'Removed from Drive (deleted locally)',
     SyncFolderAction.conflictKeepBoth => 'Kept both — changed on both sides',
+    SyncFolderAction.madeOnlineOnly => 'Available online-only (not downloaded)',
+    SyncFolderAction.freedUpSpace => 'Freed up space — now online-only',
+    SyncFolderAction.downloadedOnOpen => 'Downloaded when opened',
     SyncFolderAction.unchanged => 'Unchanged',
   };
 }
