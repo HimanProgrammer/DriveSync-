@@ -41,14 +41,30 @@ class MainActivity : FlutterActivity() {
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "getVolumes" -> result.success(volumes())
-            "getReadableRoots" -> result.success(readableRoots())
+            // Disk stats and directory listing can take seconds on a full
+            // phone; never do them on the UI thread (that's an ANR).
+            "getVolumes" -> inBackground(result) { volumes() }
+            "getReadableRoots" -> inBackground(result) { readableRoots() }
             "getSimInfo" -> simInfo(result)
             "getDeviceName" -> result.success("${Build.MANUFACTURER} ${Build.MODEL}".trim())
             "requestPhonePermission" ->
                 requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE, result)
             "requestStoragePermission" -> requestStorage(result)
             else -> result.notImplemented()
+        }
+    }
+
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun inBackground(result: MethodChannel.Result, work: () -> Any?) {
+        worker.execute {
+            try {
+                val value = work()
+                mainHandler.post { result.success(value) }
+            } catch (e: Exception) {
+                mainHandler.post { result.error("NATIVE_ERROR", e.message, null) }
+            }
         }
     }
 
@@ -89,6 +105,8 @@ class MainActivity : FlutterActivity() {
                     free = directory.usableSpace
                 }
                 if (total <= 0L) continue
+                // Some phones (e.g. Samsung) list the same storage twice.
+                if (out.any { it["path"] == directory.path }) continue
 
                 out.add(
                     mapOf(

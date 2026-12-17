@@ -20,7 +20,7 @@ class Settings {
     this.deleteLocalAfterUpload = false,
     this.confirmBeforeDelete = true,
     this.wifiOnly = true,
-    this.autoMobileBackup = false,
+    this.autoMobileBackup = true,
     this.maxConcurrentUploads = 3,
     this.mobileDataLimitMb = 0,
     this.themeMode = AppThemeMode.system,
@@ -55,7 +55,7 @@ class Settings {
   final bool wifiOnly;
 
   /// Auto Mobile Backup: sweep the camera roll for new photos and videos and
-  /// send them to Drive without being asked each time.
+  /// send them to Drive without being asked each time. On by default.
   final bool autoMobileBackup;
 
   /// How many files DriveSync uploads at once. Higher finishes a big queue
@@ -123,14 +123,24 @@ class SettingsService extends ChangeNotifier {
   static const _kMobileLimit = 'dv.mobileDataLimitMb';
   static const _kThemeMode = 'dv.themeMode';
   static const _kCategories = 'dv.categories';
+  // v1.1 turned Auto Mobile Backup on by default. Installs that saved the old
+  // default (off) get switched on once; after that the user's choice sticks.
+  static const _kBackupDefaultV2 = 'dv.autoMobileBackupDefaultV2';
 
   final SharedPreferences _prefs;
   Settings _settings;
 
   Settings get value => _settings;
 
-  static Future<SettingsService> load() async =>
-      SettingsService(await SharedPreferences.getInstance());
+  static Future<SettingsService> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final service = SettingsService(prefs);
+    if (!(prefs.getBool(_kBackupDefaultV2) ?? false)) {
+      await prefs.setBool(_kMobileBackup, service._settings.autoMobileBackup);
+      await prefs.setBool(_kBackupDefaultV2, true);
+    }
+    return service;
+  }
 
   static Settings _read(SharedPreferences p) {
     const defaults = Settings();
@@ -144,7 +154,9 @@ class SettingsService extends ChangeNotifier {
       confirmBeforeDelete:
           p.getBool(_kConfirmDelete) ?? defaults.confirmBeforeDelete,
       wifiOnly: p.getBool(_kWifi) ?? true,
-      autoMobileBackup: p.getBool(_kMobileBackup) ?? false,
+      autoMobileBackup: (p.getBool(_kBackupDefaultV2) ?? false)
+          ? (p.getBool(_kMobileBackup) ?? defaults.autoMobileBackup)
+          : defaults.autoMobileBackup,
       maxConcurrentUploads:
           p.getInt(_kConcurrency) ?? defaults.maxConcurrentUploads,
       mobileDataLimitMb: p.getInt(_kMobileLimit) ?? defaults.mobileDataLimitMb,
