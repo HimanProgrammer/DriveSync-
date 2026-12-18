@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_state.dart';
 import '../services/app_updater.dart';
@@ -29,8 +30,26 @@ class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   bool _promptScheduled = false;
 
-  /// Shown fresh on every launch (no "seen it" flag) — Skip is always visible.
-  bool _showTour = true;
+  /// The tour shows once, on the very first launch. After it's finished or
+  /// skipped it never comes back on its own — the (?) button replays it.
+  bool _showTour = false;
+  static const _kTourSeen = 'dv.tourSeen';
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      if (!(prefs.getBool(_kTourSeen) ?? false)) {
+        setState(() => _showTour = true);
+      }
+    });
+  }
+
+  void _finishTour() {
+    setState(() => _showTour = false);
+    SharedPreferences.getInstance().then((p) => p.setBool(_kTourSeen, true));
+  }
 
   static const _destinations = <NavigationDestination>[
     NavigationDestination(
@@ -142,7 +161,7 @@ class _HomeShellState extends State<HomeShell> {
             DemoTour(
               wide: wide,
               onStepChanged: (i) => setState(() => _index = i),
-              onFinished: () => setState(() => _showTour = false),
+              onFinished: _finishTour,
             ),
         ],
       ),
