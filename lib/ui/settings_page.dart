@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import '../services/app_updater.dart';
 import '../models/storage_models.dart';
 import '../services/settings_service.dart';
 import 'cleanup_page.dart';
@@ -111,24 +113,9 @@ class SettingsPage extends StatelessWidget {
                 ),
                 trailing: Text(formatBytes(s.minFileBytes)),
               ),
-              ListTile(
-                title: const Text('Simultaneous uploads'),
-                subtitle: Text(
-                  s.maxConcurrentUploads == 1
-                      ? 'One file at a time.'
-                      : 'Up to ${s.maxConcurrentUploads} files uploading at once.',
-                ),
-                trailing: DropdownButton<int>(
-                  value: s.maxConcurrentUploads,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final n in [1, 2, 3, 4, 5, 6])
-                      DropdownMenuItem(value: n, child: Text('$n')),
-                  ],
-                  onChanged: (n) => n == null
-                      ? null
-                      : settings.update(s.copyWith(maxConcurrentUploads: n)),
-                ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: UploadSpeedPicker(),
               ),
               SwitchListTile(
                 value: s.wifiOnly,
@@ -297,6 +284,8 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
         ],
+        const SizedBox(height: 16),
+        _UpdatesCard(updater: state.updater),
         const SizedBox(height: 16),
         Card(
           child: Column(
@@ -524,6 +513,135 @@ class SegmentedButtonRow extends StatelessWidget {
       onSelectionChanged: (sel) => onChanged(sel.first),
     ),
   );
+}
+
+/// "App updates": current version, check, and download + install.
+class _UpdatesCard extends StatelessWidget {
+  const _UpdatesCard({required this.updater});
+  final AppUpdater updater;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = updater;
+    final busy =
+        u.stage == UpdateStage.checking ||
+        u.stage == UpdateStage.downloading ||
+        u.stage == UpdateStage.installing;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.system_update_outlined),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'App updates',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text(
+                  u.currentVersion.isEmpty ? '' : 'v${u.currentVersion}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+            if (u.message != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                u.message!,
+                style: u.stage == UpdateStage.error
+                    ? TextStyle(color: Theme.of(context).colorScheme.error)
+                    : null,
+              ),
+            ],
+            if (u.stage == UpdateStage.downloading) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: u.progress > 0 ? u.progress : null,
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: busy ? null : () => u.check(),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Check for updates'),
+                ),
+                if (u.stage == UpdateStage.available ||
+                    (u.stage == UpdateStage.error && u.available != null))
+                  FilledButton.icon(
+                    onPressed: u.install,
+                    icon: const Icon(Icons.download, size: 18),
+                    label: Text(
+                      kIsWeb
+                          ? 'Reload to update'
+                          : 'Download & install ${u.available!.version}',
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Upload speed": how many files go up at the same time. Shared by the
+/// Settings and Backup screens.
+class UploadSpeedPicker extends StatelessWidget {
+  const UploadSpeedPicker({super.key});
+
+  static const speeds = {3: 'Normal', 6: 'Fast', 10: 'Max'};
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<AppState>().settings;
+    final n = settings.value.maxConcurrentUploads;
+    final current = n >= 10 ? 10 : (n >= 5 ? 6 : 3);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Upload speed', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 6),
+        SegmentedButton<int>(
+          segments: [
+            for (final e in speeds.entries)
+              ButtonSegment(
+                value: e.key,
+                label: Text(e.value),
+                icon: Icon(
+                  e.key == 3
+                      ? Icons.speed_outlined
+                      : e.key == 6
+                      ? Icons.bolt_outlined
+                      : Icons.rocket_launch_outlined,
+                ),
+              ),
+          ],
+          selected: {current},
+          showSelectedIcon: false,
+          onSelectionChanged: (v) => settings.update(
+            settings.value.copyWith(maxConcurrentUploads: v.first),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '$current files upload at the same time. Fast and Max finish big '
+          'batches of photos much sooner; use Normal on a weak connection.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
 }
 
 /// Smart Optimize: tidies Drive in spare time (sort by type, remove

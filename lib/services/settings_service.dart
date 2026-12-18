@@ -21,7 +21,7 @@ class Settings {
     this.confirmBeforeDelete = true,
     this.wifiOnly = true,
     this.autoMobileBackup = true,
-    this.maxConcurrentUploads = 3,
+    this.maxConcurrentUploads = 5,
     this.mobileDataLimitMb = 0,
     this.themeMode = AppThemeMode.system,
     this.smartOptimize = true,

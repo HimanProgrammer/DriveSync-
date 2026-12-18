@@ -1,12 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models/sim_models.dart';
 import 'models/storage_models.dart';
 import 'services/background_work.dart';
 import 'services/cloud_optimizer.dart';
 import 'services/connectivity_service.dart';
+import 'services/app_updater.dart';
 import 'services/drive_auth.dart';
 import 'services/drive_service.dart';
 import 'services/local_file_source.dart';
@@ -21,7 +24,7 @@ import 'services/sync_folder_service.dart';
 
 /// One controller for the whole app: volumes, scans, Drive connection, carrier
 /// check, offline cache and the sync engine. The dashboard is a view over this.
-class AppState extends ChangeNotifier {
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
   AppState({
     required this.settings,
     required OfflineCache cache,
@@ -89,6 +92,9 @@ class AppState extends ChangeNotifier {
   final ConnectivityService link;
   final PowerService power;
   final SyncFolderService syncFolder;
+
+  /// Checks for and installs new versions of DriveSync itself.
+  final AppUpdater updater = AppUpdater();
   late final SyncEngine sync;
   late final MediaBackupService media;
   late final CloudOptimizer optimizer;
@@ -142,6 +148,49 @@ class AppState extends ChangeNotifier {
   bool busy = true;
   String? error;
 
+  /// Android only: can DriveSync read photos/videos, and all other files
+  /// (documents, archives, downloads)? Without these it sees 0 files and
+  /// nothing ever backs up. Always true on other platforms.
+  bool storageGranted = true;
+  bool allFilesAccess = true;
+  bool get needsStorageAccess => !storageGranted || !allFilesAccess;
+
+  static const _kAllFilesAsked = 'dv.allFilesAsked';
+
+  /// Asks for storage access: the photo/video prompt first, then (once, or
+  /// whenever [force]) the system "All files access" screen.
+  Future<void> requestStorageAccess({bool force = false}) async {
+    storageGranted = await NativeBridge.instance.requestStoragePermission();
+    allFilesAccess = await NativeBridge.instance.hasAllFilesAccess();
+    if (!allFilesAccess) {
+      final prefs = await SharedPreferences.getInstance();
+      if (force || !(prefs.getBool(_kAllFilesAsked) ?? false)) {
+        await prefs.setBool(_kAllFilesAsked, true);
+        await NativeBridge.instance.requestAllFilesAccess();
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> _refreshStorageAccess() async {
+    final hadMedia = storageGranted, hadAll = allFilesAccess;
+    storageGranted = await NativeBridge.instance.hasStoragePermission();
+    allFilesAccess = await NativeBridge.instance.hasAllFilesAccess();
+    if (storageGranted != hadMedia || allFilesAccess != hadAll) {
+      notifyListeners();
+      // Access just got granted (e.g. back from Settings): look again now.
+      if (settings.value.autoMobileBackup) unawaited(media.check());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshStorageAccess());
+      if (settings.value.autoMobileBackup) unawaited(media.check());
+    }
+  }
+
   /// The Auto-mode popup is shown once, before anything is uploaded.
   bool get needsAutoModePrompt => !settings.value.autoPromptShown;
 
@@ -150,8 +199,13 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     busy = true;
     notifyListeners();
+    WidgetsBinding.instance.addObserver(this);
+    updater.addListener(notifyListeners);
     try {
       await link.start();
+      // Before anything reads the disk: without this grant Android hides
+      // every photo and file, so backups find nothing.
+      await requestStorageAccess();
       deviceLabel = await _storage.deviceLabel();
       volumes = await _storage.listVolumes();
       selected =
@@ -166,6 +220,8 @@ class AppState extends ChangeNotifier {
     } finally {
       busy = false;
       notifyListeners();
+      // Quietly look for a newer DriveSync once per launch.
+      unawaited(updater.check(silent: true));
     }
   }
 
@@ -183,9 +239,9 @@ class AppState extends ChangeNotifier {
   /// if the mode and the link both allow it.
   Future<void> _handleNewMedia(List<FileEntry> newMedia) async {
     sync.queue(newMedia);
-    if (settings.value.isAuto && isConnected) {
-      await backupNow();
-    }
+    // Auto Mobile Backup being on IS the user's go-ahead — upload whether the
+    // app is in Auto or Manual mode (Manual only governs big-file offloads).
+    if (isConnected) await backupNow();
   }
 
   Future<void> refreshVolumes() async {
@@ -225,6 +281,8 @@ class AppState extends ChangeNotifier {
     try {
       final client = await _auth.signInSilently();
       if (client != null) await _useClient(client);
+    } on DriveAuthException catch (e) {
+      error = e.message;
     } catch (e) {
       debugPrint('DriveSync: silent sign-in skipped: $e');
     }
@@ -262,6 +320,10 @@ class AppState extends ChangeNotifier {
     sync.attachDrive(service);
     syncFolder.attachDrive(service);
     await refreshQuota();
+    // Items queued while signed out (or before a restart) go up now.
+    if (settings.value.autoMobileBackup && sync.status.pendingCount > 0) {
+      unawaited(backupNow());
+    }
   }
 
   Future<void> refreshQuota() async {
@@ -344,10 +406,14 @@ class AppState extends ChangeNotifier {
   Future<void> backupNow({Set<String>? only}) =>
       sync.run(deviceFolder: deviceLabel, only: only);
 
-  Future<void> checkForNewMedia() => media.check(manual: true);
+  Future<void> checkForNewMedia() async {
+    if (!storageGranted) await requestStorageAccess(force: true);
+    await media.check(manual: true);
+  }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     removeListener(_mirrorToBackground);
     _optimizeTimer?.cancel();
     optimizer.removeListener(notifyListeners);

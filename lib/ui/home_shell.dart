@@ -1,9 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import '../services/app_updater.dart';
 import 'backup_page.dart';
+import 'browse_page.dart';
 import 'dashboard_page.dart';
+import 'deleted_files_page.dart';
 import 'files_page.dart';
 import 'history_page.dart';
 import 'settings_page.dart';
@@ -50,6 +54,11 @@ class _HomeShellState extends State<HomeShell> {
       label: 'History',
     ),
     NavigationDestination(
+      icon: Icon(Icons.delete_sweep_outlined),
+      selectedIcon: Icon(Icons.delete_sweep),
+      label: 'Deleted',
+    ),
+    NavigationDestination(
       icon: Icon(Icons.settings_outlined),
       selectedIcon: Icon(Icons.settings),
       label: 'Settings',
@@ -66,12 +75,16 @@ class _HomeShellState extends State<HomeShell> {
     // The auto-mode choice waits until the tour is out of the way so the two
     // overlays never compete for the screen.
     if (!_showTour) _maybePromptForAutoMode(state);
+    _maybeAskMobileData(state);
+    _maybeAskFreeSpace(state);
+    _maybeOfferUpdate(state);
 
     final pages = [
       const DashboardPage(),
-      const FilesPage(),
+      const _FilesTab(),
       const BackupPage(),
       const HistoryPage(),
+      const DeletedFilesPage(),
       const SettingsPage(),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 900;
@@ -145,6 +158,141 @@ class _HomeShellState extends State<HomeShell> {
 
   /// Auto mode is opt-in and the choice is asked for exactly once, before any
   /// file is uploaded — never silently enabled.
+  String? _offeredVersion;
+
+  /// One popup per new version: "DriveSync X is available — Update now?"
+  void _maybeOfferUpdate(AppState state) {
+    final u = state.updater;
+    final v = u.available?.version;
+    if (u.stage != UpdateStage.available || v == null || v == _offeredVersion) {
+      return;
+    }
+    _offeredVersion = v;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final now = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          icon: const Icon(Icons.system_update_outlined),
+          title: Text('DriveSync $v is available'),
+          content: Text(
+            'You have ${u.currentVersion}. '
+            '${kIsWeb ? 'Reload to get the new version.' : 'Download and install it now? Your settings and sign-in are kept.'}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Update now'),
+            ),
+          ],
+        ),
+      );
+      if (now == true) await u.install();
+    });
+  }
+
+  bool _mobileDialogOpen = false;
+  bool _freeSpaceDialogOpen = false;
+
+  /// "No Wi-Fi: upload now on mobile data, or later on Wi-Fi?"
+  void _maybeAskMobileData(AppState state) {
+    if (_mobileDialogOpen || !state.sync.needsMobileDataChoice) return;
+    _mobileDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final pending = state.sync.status.pendingCount;
+      final now = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (c) => AlertDialog(
+          icon: const Icon(Icons.signal_cellular_alt),
+          title: const Text('No Wi-Fi'),
+          content: Text(
+            'Upload $pending file(s) now using mobile data, or wait and '
+            'upload later on Wi-Fi?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Later (Wi-Fi)'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Upload now'),
+            ),
+          ],
+        ),
+      );
+      _mobileDialogOpen = false;
+      if (now == true) {
+        await state.sync.uploadOnMobileDataNow();
+      } else {
+        state.sync.waitForWifi();
+      }
+    });
+  }
+
+  /// After a backup finishes: "Delete these from your phone: Now / Later?"
+  void _maybeAskFreeSpace(AppState state) {
+    final batch = state.sync.askToFreeSpace;
+    if (_freeSpaceDialogOpen || batch.isEmpty || state.sync.status.running) {
+      return;
+    }
+    _freeSpaceDialogOpen = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final tasks = List.of(batch);
+      state.sync.freeSpacePromptShown();
+      final bytes = tasks.fold<int>(0, (a, t) => a + t.file.bytes);
+      final mb = bytes / (1024 * 1024);
+      final size = mb >= 1024
+          ? '${(mb / 1024).toStringAsFixed(1)} GB'
+          : '${mb.toStringAsFixed(mb < 10 ? 1 : 0)} MB';
+      final now = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          icon: const Icon(Icons.cloud_done_outlined),
+          title: const Text('Upload complete'),
+          content: Text(
+            '${tasks.length} file(s) ($size) are now safe in Google Drive.\n\n'
+            'Delete them from this phone to free up space? You can also do '
+            'this later from the Backup tab.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Delete now'),
+            ),
+          ],
+        ),
+      );
+      _freeSpaceDialogOpen = false;
+      if (now == true) {
+        final deleted = await state.sync.confirmDeleteMany(tasks);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              deleted == tasks.length
+                  ? 'Freed $size — files deleted from this phone.'
+                  : 'Deleted $deleted of ${tasks.length}. The rest changed '
+                        'after uploading or could not be deleted, so they '
+                        'were kept.',
+            ),
+          ),
+        );
+      }
+    });
+  }
+
   void _maybePromptForAutoMode(AppState state) {
     if (_promptScheduled || state.busy || !state.needsAutoModePrompt) return;
     _promptScheduled = true;
@@ -212,4 +360,35 @@ class _ModeChip extends StatelessWidget {
       side: BorderSide.none,
     );
   }
+}
+
+/// Files tab: browse every folder with checkboxes on folders and files
+/// (a ticked folder backs up everything inside it, subfolders included), or
+/// the scan's "Largest files" shortlist.
+class _FilesTab extends StatelessWidget {
+  const _FilesTab();
+
+  @override
+  Widget build(BuildContext context) => const DefaultTabController(
+    length: 2,
+    child: Column(
+      children: [
+        TabBar(
+          tabs: [
+            Tab(
+              icon: Icon(Icons.folder_open_outlined),
+              text: 'Folders & files',
+            ),
+            Tab(icon: Icon(Icons.sort), text: 'Largest files'),
+          ],
+        ),
+        Expanded(
+          child: TabBarView(
+            physics: NeverScrollableScrollPhysics(),
+            children: [BrowsePage(), FilesPage()],
+          ),
+        ),
+      ],
+    ),
+  );
 }

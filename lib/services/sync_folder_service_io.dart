@@ -66,6 +66,35 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
   final List<SyncFolderEvent> _events = [];
   Map<String, SyncFileRecord> _manifest = {};
   final _mutex = _Mutex();
+
+  /// Every folder/subfolder seen in Drive on the last pass (relative paths).
+  final Set<String> _remoteFolders = {};
+
+  /// Set for one pass by [downloadAll]: online-only files are downloaded.
+  bool _downloadAllNow = false;
+
+  /// What the last pass did, e.g. {downloadChanged: 3, uploadNew: 1}.
+  Map<SyncFolderAction, int> _lastSummary = const {};
+  @override
+  Map<SyncFolderAction, int> get lastSummary => _lastSummary;
+
+  @override
+  Future<Map<SyncFolderAction, int>> updateAll() async {
+    await syncNow();
+    return _lastSummary;
+  }
+
+  @override
+  Future<Map<SyncFolderAction, int>> downloadAll() async {
+    _downloadAllNow = true;
+    try {
+      await syncNow();
+    } finally {
+      _downloadAllNow = false;
+    }
+    return _lastSummary;
+  }
+
   bool _filesOnDemand = true;
 
   IoSyncFolderService() {
@@ -203,10 +232,26 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     notifyListeners();
 
     try {
+      final eventsBefore = _events.length;
+      final firstEvent = _events.isEmpty ? null : _events.first;
       await _inBackground(_cleanupStaleTempFilesSync, localPath);
       final rootId = await drive.ensureSyncFolder(const []);
       final local = await _inBackground(_scanLocalSync, localPath);
+      _remoteFolders.clear();
       final remote = await _scanRemote(drive, rootId, '');
+
+      // Folders and subfolders too, even empty ones: every Drive folder
+      // exists here, and every local folder exists in Drive.
+      for (final f in _remoteFolders) {
+        final d = Directory(p.joinAll([localPath, ...f.split('/')]));
+        if (!d.existsSync()) d.createSync(recursive: true);
+      }
+      final localDirs = await _inBackground(_scanLocalDirsSync, localPath);
+      for (final f in localDirs) {
+        if (!_remoteFolders.contains(f)) {
+          await drive.ensureSyncFolder(f.split('/'));
+        }
+      }
 
       final allPaths = {...local.keys, ...remote.keys, ..._manifest.keys};
       _pendingCount = allPaths.length;
@@ -240,6 +285,7 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
       _manifest = nextManifest;
       await _saveManifest();
       _lastSyncAt = DateTime.now();
+      _summaryFrom(eventsBefore, firstEvent);
     } catch (e) {
       _lastError = e.toString();
     } finally {
@@ -284,7 +330,7 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
       }
       if (localFile == null) {
         // The normal online-only state: missing locally on purpose.
-        if (prior.pinned || !_filesOnDemand) {
+        if (prior.pinned || !_filesOnDemand || _downloadAllNow) {
           return _download(
             drive,
             localPath,
@@ -343,7 +389,7 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     if (remoteFile != null &&
         localFile == null &&
         prior?.localModifiedMs == null) {
-      if (_filesOnDemand) {
+      if (_filesOnDemand && !_downloadAllNow) {
         _log(relativePath, SyncFolderAction.madeOnlineOnly);
         return SyncFileRecord(
           relativePath: relativePath,
@@ -680,6 +726,17 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     );
   }
 
+  /// Counts the actions logged since [firstBefore] was the newest event.
+  void _summaryFrom(int _, SyncFolderEvent? firstBefore) {
+    final out = <SyncFolderAction, int>{};
+    for (final e in _events) {
+      if (identical(e, firstBefore)) break;
+      if (e.action == SyncFolderAction.unchanged || e.error != null) continue;
+      out[e.action] = (out[e.action] ?? 0) + 1;
+    }
+    _lastSummary = out;
+  }
+
   void _log(String relativePath, SyncFolderAction action, {String? error}) {
     _events.insert(
       0,
@@ -698,6 +755,7 @@ class IoSyncFolderService extends ChangeNotifier implements SyncFolderService {
     for (final entry in entries) {
       final relative = prefix.isEmpty ? entry.name! : '$prefix/${entry.name}';
       if (entry.mimeType == 'application/vnd.google-apps.folder') {
+        _remoteFolders.add(relative);
         out.addAll(await _scanRemote(drive, entry.id!, relative));
       } else {
         out[relative] = entry;
@@ -786,6 +844,31 @@ void _cleanupStaleTempFilesSync(String root) {
       }
     }
   }
+}
+
+/// Every folder and subfolder under [root], as relative '/' paths.
+Set<String> _scanLocalDirsSync(String root) {
+  final out = <String>{};
+  final dir = Directory(root);
+  if (!dir.existsSync()) return out;
+  final queue = <Directory>[dir];
+  while (queue.isNotEmpty) {
+    final current = queue.removeLast();
+    List<FileSystemEntity> entries;
+    try {
+      entries = current.listSync(followLinks: false);
+    } on FileSystemException {
+      continue;
+    }
+    for (final e in entries) {
+      if (e is! Directory) continue;
+      final name = p.basename(e.path);
+      if (_skipNames.contains(name.toLowerCase())) continue;
+      out.add(p.relative(e.path, from: root).replaceAll(r'\', '/'));
+      queue.add(e);
+    }
+  }
+  return out;
 }
 
 Map<String, _LocalFile> _scanLocalSync(String root) {

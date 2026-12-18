@@ -215,6 +215,31 @@ class DriveService {
     return 'dva_${h.toRadixString(16).padLeft(8, '0')}';
   }
 
+  /// Everything this device already backed up, keyed by its original path —
+  /// fetched in a few big pages so a backup doesn't make one Drive search per
+  /// file (that lookup used to take longer than uploading a small photo).
+  Future<Map<String, drive.File>> indexBySourcePath(String deviceFolder) async {
+    final escaped = deviceFolder.replaceAll(r"\", r"\\").replaceAll("'", r"\'");
+    final out = <String, drive.File>{};
+    String? pageToken;
+    do {
+      final page = await _api.files.list(
+        q:
+            "appProperties has { key='dvDevice' and value='$escaped' } "
+            'and trashed = false',
+        $fields: 'nextPageToken,files(id,name,size,modifiedTime,appProperties)',
+        pageSize: 1000,
+        pageToken: pageToken,
+      );
+      for (final f in page.files ?? const <drive.File>[]) {
+        final src = f.appProperties?['dvSourcePath'];
+        if (src != null) out[src] = f;
+      }
+      pageToken = page.nextPageToken;
+    } while (pageToken != null);
+    return out;
+  }
+
   Future<void> delete(String fileId) => _api.files.delete(fileId);
 
   /// DriveSync's files sitting in Drive's trash. With the `drive.file` scope

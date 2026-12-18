@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import 'settings_page.dart' show UploadSpeedPicker;
 import '../models/storage_models.dart';
 import '../models/sync_models.dart';
 import 'cleanup_page.dart';
@@ -69,6 +70,30 @@ class _BackupPageState extends State<BackupPage> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
+        if (state.needsStorageAccess) ...[
+          Card(
+            color: Theme.of(context).colorScheme.errorContainer,
+            child: ListTile(
+              leading: const Icon(Icons.folder_off_outlined),
+              title: Text(
+                !state.storageGranted
+                    ? 'DriveSync can\'t see your photos and files'
+                    : 'DriveSync can only see photos and videos',
+              ),
+              subtitle: Text(
+                !state.storageGranted
+                    ? 'Allow access, or nothing can be backed up.'
+                    : 'Turn on "All files access" to also back up documents, '
+                          'archives and downloads.',
+              ),
+              trailing: FilledButton(
+                onPressed: () => state.requestStorageAccess(force: true),
+                child: const Text('Allow'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Card(
           child: Padding(
             padding: const EdgeInsets.all(18),
@@ -86,7 +111,9 @@ class _BackupPageState extends State<BackupPage> {
                   'Destination: DriveSync/${state.deviceLabel}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                const UploadSpeedPicker(),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 12,
                   runSpacing: 12,
@@ -317,56 +344,62 @@ class _BackupPageState extends State<BackupPage> {
         else ...[
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
+            // Column, not Row: on a phone the sort controls need the full
+            // width, which squeezed the hint text into one letter per line.
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (pending.isNotEmpty) ...[
-                  InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: () => setState(() {
-                      if (allPendingSelected) {
-                        _selected.clear();
-                      } else {
-                        _selected
-                          ..clear()
-                          ..addAll(pendingPaths);
-                      }
-                    }),
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Checkbox(
-                            value: allPendingSelected,
-                            tristate: hasSelection && !allPendingSelected,
-                            onChanged: (v) => setState(() {
-                              if (allPendingSelected) {
-                                _selected.clear();
-                              } else {
-                                _selected
-                                  ..clear()
-                                  ..addAll(pendingPaths);
-                              }
-                            }),
+                if (pending.isNotEmpty)
+                  Row(
+                    children: [
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => setState(() {
+                          if (allPendingSelected) {
+                            _selected.clear();
+                          } else {
+                            _selected
+                              ..clear()
+                              ..addAll(pendingPaths);
+                          }
+                        }),
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Checkbox(
+                                value: allPendingSelected,
+                                tristate: hasSelection && !allPendingSelected,
+                                onChanged: (v) => setState(() {
+                                  if (allPendingSelected) {
+                                    _selected.clear();
+                                  } else {
+                                    _selected
+                                      ..clear()
+                                      ..addAll(pendingPaths);
+                                  }
+                                }),
+                              ),
+                              Text(
+                                allPendingSelected
+                                    ? 'Deselect all'
+                                    : 'Select all',
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                            ],
                           ),
-                          Text(
-                            allPendingSelected ? 'Deselect all' : 'Select all',
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
+                      Expanded(
+                        child: Text(
+                          'Tick to pick specific files to send now — leave all '
+                          'unticked to back up everything pending.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
                   ),
-                  Expanded(
-                    child: Text(
-                      'Tick to pick specific files to send now — leave all '
-                      'unticked to back up everything pending.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ] else
-                  const Spacer(),
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 8,

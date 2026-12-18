@@ -72,6 +72,17 @@ abstract class SyncFolderService implements Listenable {
   /// Deletes the file from this device AND from Drive.
   Future<void> deleteEverywhere(String relativePath);
 
+  /// "Update all": one full pass over every file, folder and subfolder —
+  /// changed Drive files replace their downloaded copies, local changes
+  /// upload. Returns what it did.
+  Future<Map<SyncFolderAction, int>> updateAll();
+
+  /// Like [updateAll], but also downloads every online-only file.
+  Future<Map<SyncFolderAction, int>> downloadAll();
+
+  /// What the last pass did.
+  Map<SyncFolderAction, int> get lastSummary;
+
   void attachDrive(DriveService? drive);
 
   /// Turns syncing on for [localPath], creating it if it doesn't exist yet.

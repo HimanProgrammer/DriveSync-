@@ -65,6 +65,10 @@ class MainActivity : FlutterActivity() {
             "requestPhonePermission" ->
                 requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE, result)
             "requestStoragePermission" -> requestStorage(result)
+            "hasStoragePermission" -> result.success(hasStorage())
+            "externalCacheDir" -> result.success((externalCacheDir ?: cacheDir).absolutePath)
+            "hasAllFilesAccess" -> result.success(hasAllFiles())
+            "requestAllFilesAccess" -> result.success(openAllFilesSettings())
             "backgroundWorkUpdate" -> {
                 ensureNotificationPermission()
                 try {
@@ -259,13 +263,58 @@ class MainActivity : FlutterActivity() {
 
     // ------------------------------------------------------------ permissions
 
-    private fun requestStorage(result: MethodChannel.Result) {
-        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_IMAGES
+    /** Photos + videos (+ audio) on 13+, the old storage grant below that. */
+    private fun storagePermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO
+            )
         } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
-        requestPermission(permission, REQ_STORAGE, result)
+
+    private fun hasStorage(): Boolean =
+        storagePermissions().all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun requestStorage(result: MethodChannel.Result) {
+        if (hasStorage()) {
+            result.success(true)
+            return
+        }
+        if (pendingPermission != null) {
+            result.success(false)
+            return
+        }
+        pendingPermission = result
+        ActivityCompat.requestPermissions(this, storagePermissions(), REQ_STORAGE)
+    }
+
+    /** "All files access" (Android 11+): needed to see documents, archives
+     *  and downloads, not just photos and videos. Opens the system screen. */
+    private fun hasAllFiles(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+
+    private fun openAllFilesSettings(): Boolean {
+        if (hasAllFiles()) return true
+        try {
+            startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+            )
+        } catch (e: Exception) {
+            startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
+                )
+            )
+        }
+        return false
     }
 
     private fun requestPermission(
@@ -294,8 +343,10 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_PHONE || requestCode == REQ_STORAGE) {
+            // Storage asks for several grants at once; photos alone are
+            // enough to start backing up.
             val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
+                grantResults.any { it == PackageManager.PERMISSION_GRANTED }
             pendingPermission?.success(granted)
             pendingPermission = null
         }

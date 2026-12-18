@@ -146,12 +146,48 @@ class _SyncFolderPageState extends State<SyncFolderPage> {
                                     '${DateFormat.yMMMd().add_jm().format(folder.lastSyncAt!)}',
                         ),
                       ),
-                      TextButton(
-                        onPressed: folder.isSyncing ? null : folder.syncNow,
-                        child: const Text('Sync now'),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  // Update all: every file, folder and subfolder, both ways.
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: folder.isSyncing
+                            ? null
+                            : () => _runAction(
+                                'Updating all files and folders…',
+                                () async =>
+                                    _summaryText(await folder.updateAll()),
+                              ),
+                        icon: const Icon(Icons.sync, size: 18),
+                        label: const Text('Update all now'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: folder.isSyncing
+                            ? null
+                            : () => _runAction(
+                                'Downloading all files…',
+                                () async =>
+                                    _summaryText(await folder.downloadAll()),
+                              ),
+                        icon: const Icon(
+                          Icons.download_for_offline_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('Download all'),
                       ),
                     ],
                   ),
+                  if (folder.lastSummary.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Last update: ${_summaryText(folder.lastSummary)}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   if (folder.lastError != null) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -224,13 +260,38 @@ class _SyncFolderPageState extends State<SyncFolderPage> {
   Future<void> _enable(AppState state) async {
     final path = _pathController.text.trim();
     if (path.isEmpty) return;
+    // A folder in shared storage needs "All files access" on Android 11+;
+    // without it Android refuses to create or read it (errno 13).
+    if (state.needsStorageAccess) {
+      await state.requestStorageAccess(force: true);
+      if (!mounted) return;
+      if (state.needsStorageAccess) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Turn on "All files access" for DriveSync, then come back and '
+              'switch Sync Folder on.',
+            ),
+          ),
+        );
+        return;
+      }
+    }
     try {
       await state.syncFolder.enable(path);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Could not enable sync: $e')));
+      final denied = e.toString().contains('errno = 13');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            denied
+                ? 'Android blocked access to this folder. Allow "All files '
+                      'access" for DriveSync and try again.'
+                : 'Could not enable sync: $e',
+          ),
+        ),
+      );
     }
   }
 }
@@ -259,6 +320,30 @@ Future<bool> _confirm(
       ),
     ) ==
     true;
+
+/// "3 downloaded (changed in Drive), 1 uploaded…" for a pass summary.
+String _summaryText(Map<SyncFolderAction, int> m) {
+  if (m.isEmpty) return 'Everything was already up to date.';
+  int n(List<SyncFolderAction> a) => a.fold(0, (s, x) => s + (m[x] ?? 0));
+  final parts = <String>[
+    if (n([SyncFolderAction.downloadChanged]) > 0)
+      '${n([SyncFolderAction.downloadChanged])} updated from Drive',
+    if (n([SyncFolderAction.downloadNew, SyncFolderAction.downloadedOnOpen]) >
+        0)
+      '${n([SyncFolderAction.downloadNew, SyncFolderAction.downloadedOnOpen])} downloaded',
+    if (n([SyncFolderAction.uploadNew, SyncFolderAction.uploadChanged]) > 0)
+      '${n([SyncFolderAction.uploadNew, SyncFolderAction.uploadChanged])} uploaded',
+    if (n([SyncFolderAction.deleteLocal, SyncFolderAction.deleteRemote]) > 0)
+      '${n([SyncFolderAction.deleteLocal, SyncFolderAction.deleteRemote])} deleted',
+    if (n([SyncFolderAction.madeOnlineOnly]) > 0)
+      '${n([SyncFolderAction.madeOnlineOnly])} new online-only',
+    if (n([SyncFolderAction.conflictKeepBoth]) > 0)
+      '${n([SyncFolderAction.conflictKeepBoth])} conflicts (kept both)',
+  ];
+  return parts.isEmpty
+      ? 'Everything was already up to date.'
+      : parts.join(', ');
+}
 
 String _fmtBytes(int b) {
   if (b < 1024) return '$b B';
