@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import 'settings_page.dart' show UploadSpeedPicker;
 import '../models/storage_models.dart';
 import '../models/sync_models.dart';
 import 'cleanup_page.dart';
@@ -110,7 +111,9 @@ class _BackupPageState extends State<BackupPage> {
                   'Destination: DriveSync/${state.deviceLabel}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                const UploadSpeedPicker(),
+                const SizedBox(height: 6),
                 Wrap(
                   spacing: 12,
                   runSpacing: 12,

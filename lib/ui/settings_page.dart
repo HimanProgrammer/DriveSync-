@@ -112,24 +112,9 @@ class SettingsPage extends StatelessWidget {
                 ),
                 trailing: Text(formatBytes(s.minFileBytes)),
               ),
-              ListTile(
-                title: const Text('Simultaneous uploads'),
-                subtitle: Text(
-                  s.maxConcurrentUploads == 1
-                      ? 'One file at a time.'
-                      : 'Up to ${s.maxConcurrentUploads} files uploading at once.',
-                ),
-                trailing: DropdownButton<int>(
-                  value: s.maxConcurrentUploads,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final n in [1, 2, 3, 4, 5, 6])
-                      DropdownMenuItem(value: n, child: Text('$n')),
-                  ],
-                  onChanged: (n) => n == null
-                      ? null
-                      : settings.update(s.copyWith(maxConcurrentUploads: n)),
-                ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: UploadSpeedPicker(),
               ),
               SwitchListTile(
                 value: s.wifiOnly,
@@ -603,6 +588,56 @@ class _UpdatesCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Upload speed": how many files go up at the same time. Shared by the
+/// Settings and Backup screens.
+class UploadSpeedPicker extends StatelessWidget {
+  const UploadSpeedPicker({super.key});
+
+  static const speeds = {3: 'Normal', 6: 'Fast', 10: 'Max'};
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<AppState>().settings;
+    final n = settings.value.maxConcurrentUploads;
+    final current = n >= 10 ? 10 : (n >= 5 ? 6 : 3);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Upload speed', style: Theme.of(context).textTheme.titleSmall),
+        const SizedBox(height: 6),
+        SegmentedButton<int>(
+          segments: [
+            for (final e in speeds.entries)
+              ButtonSegment(
+                value: e.key,
+                label: Text(e.value),
+                icon: Icon(
+                  e.key == 3
+                      ? Icons.speed_outlined
+                      : e.key == 6
+                      ? Icons.bolt_outlined
+                      : Icons.rocket_launch_outlined,
+                ),
+              ),
+          ],
+          selected: {current},
+          showSelectedIcon: false,
+          onSelectionChanged: (v) => settings.update(
+            settings.value.copyWith(maxConcurrentUploads: v.first),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '$current files upload at the same time. Fast and Max finish big '
+          'batches of photos much sooner; use Normal on a weak connection.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+      ],
     );
   }
 }

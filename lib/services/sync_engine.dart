@@ -345,7 +345,17 @@ class SyncEngine extends ChangeNotifier {
       // interleave at `await` points, and the increment itself has none.
       var cursor = 0;
       var meteredLimitHit = false;
-      final concurrency = settings.value.maxConcurrentUploads.clamp(1, 8);
+      final concurrency = settings.value.maxConcurrentUploads.clamp(1, 10);
+
+      // One look at what's already in Drive for the whole run, instead of a
+      // Drive search before every single file.
+      _message = 'Checking what is already in Drive…';
+      notifyListeners();
+      try {
+        _knownInDrive = await drive.indexBySourcePath(deviceFolder);
+      } catch (_) {
+        _knownInDrive = null; // fall back to a lookup per file
+      }
 
       Future<void> worker() async {
         while (true) {
@@ -417,6 +427,9 @@ class SyncEngine extends ChangeNotifier {
   /// Uploads one file, or marks it skipped/failed. Safe to run several of
   /// these concurrently — each resolves its own destination folder and
   /// touches only its own [task], so nothing here needs a lock.
+  /// Files this device already has in Drive (path → file), for this run.
+  Map<String, gdrive.File>? _knownInDrive;
+
   Future<void> _uploadOne({
     required SyncTask task,
     required DriveService drive,
@@ -434,7 +447,10 @@ class SyncEngine extends ChangeNotifier {
 
     gdrive.File? prior;
     try {
-      prior = await drive.findBySourcePath(task.file.path);
+      final known = _knownInDrive;
+      prior = known != null
+          ? known[task.file.path]
+          : await drive.findBySourcePath(task.file.path);
     } catch (_) {
       // A lookup failure just means we upload fresh instead of updating in
       // place — not worth failing the whole task over.

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../app_state.dart';
 import '../services/app_updater.dart';
 import 'backup_page.dart';
+import 'browse_page.dart';
 import 'dashboard_page.dart';
 import 'deleted_files_page.dart';
 import 'files_page.dart';
@@ -80,7 +81,7 @@ class _HomeShellState extends State<HomeShell> {
 
     final pages = [
       const DashboardPage(),
-      const FilesPage(),
+      const _FilesTab(),
       const BackupPage(),
       const HistoryPage(),
       const DeletedFilesPage(),
@@ -359,4 +360,35 @@ class _ModeChip extends StatelessWidget {
       side: BorderSide.none,
     );
   }
+}
+
+/// Files tab: browse every folder with checkboxes on folders and files
+/// (a ticked folder backs up everything inside it, subfolders included), or
+/// the scan's "Largest files" shortlist.
+class _FilesTab extends StatelessWidget {
+  const _FilesTab();
+
+  @override
+  Widget build(BuildContext context) => const DefaultTabController(
+    length: 2,
+    child: Column(
+      children: [
+        TabBar(
+          tabs: [
+            Tab(
+              icon: Icon(Icons.folder_open_outlined),
+              text: 'Folders & files',
+            ),
+            Tab(icon: Icon(Icons.sort), text: 'Largest files'),
+          ],
+        ),
+        Expanded(
+          child: TabBarView(
+            physics: NeverScrollableScrollPhysics(),
+            children: [BrowsePage(), FilesPage()],
+          ),
+        ),
+      ],
+    ),
+  );
 }
