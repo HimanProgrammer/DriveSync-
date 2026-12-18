@@ -25,10 +25,10 @@ class BackgroundWork {
   Timer? _trailing;
 
   /// Call whenever app state changes. Cheap when nothing changed.
-  void update({required SyncStatus sync, ScanProgress? scan}) {
+  void update({required SyncStatus sync, ScanProgress? scan, String? optimizing}) {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
 
-    final working = sync.running || scan != null;
+    final working = sync.running || scan != null || optimizing != null;
     if (!working) {
       _trailing?.cancel();
       if (_active) {
@@ -39,7 +39,9 @@ class BackgroundWork {
       return;
     }
 
-    final (title, text, progress) = _describe(sync, scan);
+    final (title, text, progress) = optimizing != null && !sync.running && scan == null
+        ? ('Smart Optimize · tidying your Drive', optimizing, -1)
+        : _describe(sync, scan);
     final key = '$title|$text|$progress';
     if (key == _lastKey) return;
 
@@ -47,7 +49,10 @@ class BackgroundWork {
     if (_active && since < _minGap) {
       // Coalesce: send the latest state once the gap has passed.
       _trailing?.cancel();
-      _trailing = Timer(_minGap - since, () => update(sync: sync, scan: scan));
+      _trailing = Timer(
+        _minGap - since,
+        () => update(sync: sync, scan: scan, optimizing: optimizing),
+      );
       return;
     }
 

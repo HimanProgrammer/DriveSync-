@@ -24,6 +24,8 @@ class Settings {
     this.maxConcurrentUploads = 5,
     this.mobileDataLimitMb = 0,
     this.themeMode = AppThemeMode.system,
+    this.smartOptimize = true,
+    this.compressPhotos = false,
     this.categories = const {
       FileCategory.videos,
       FileCategory.images,
@@ -74,6 +76,15 @@ class Settings {
   /// System (the default) follows whatever the OS is set to.
   final AppThemeMode themeMode;
 
+  /// Smart Optimize: when the device is idle on Wi-Fi, tidy Drive in the
+  /// background — sort uploads into "By type" folders, move duplicate copies
+  /// to the trash, and line up already-backed-up files for "free up space".
+  final bool smartOptimize;
+
+  /// Shrink large JPEG photos (max 3000 px, quality 85) before upload and,
+  /// during Smart Optimize, ones already in Drive. Off by default: lossy.
+  final bool compressPhotos;
+
   final Set<FileCategory> categories;
 
   bool get isAuto => mode == SyncMode.auto;
@@ -90,6 +101,8 @@ class Settings {
     int? maxConcurrentUploads,
     int? mobileDataLimitMb,
     AppThemeMode? themeMode,
+    bool? smartOptimize,
+    bool? compressPhotos,
     Set<FileCategory>? categories,
   }) => Settings(
     mode: mode ?? this.mode,
@@ -104,6 +117,8 @@ class Settings {
     maxConcurrentUploads: maxConcurrentUploads ?? this.maxConcurrentUploads,
     mobileDataLimitMb: mobileDataLimitMb ?? this.mobileDataLimitMb,
     themeMode: themeMode ?? this.themeMode,
+    smartOptimize: smartOptimize ?? this.smartOptimize,
+    compressPhotos: compressPhotos ?? this.compressPhotos,
     categories: categories ?? this.categories,
   );
 }
@@ -123,6 +138,8 @@ class SettingsService extends ChangeNotifier {
   static const _kMobileLimit = 'dv.mobileDataLimitMb';
   static const _kThemeMode = 'dv.themeMode';
   static const _kCategories = 'dv.categories';
+  static const _kSmartOptimize = 'dv.smartOptimize';
+  static const _kCompressPhotos = 'dv.compressPhotos';
   // v1.1 turned Auto Mobile Backup on by default. Installs that saved the old
   // default (off) get switched on once; after that the user's choice sticks.
   static const _kBackupDefaultV2 = 'dv.autoMobileBackupDefaultV2';
@@ -165,6 +182,8 @@ class SettingsService extends ChangeNotifier {
               .where((m) => m.name == p.getString(_kThemeMode))
               .firstOrNull ??
           defaults.themeMode,
+      smartOptimize: p.getBool(_kSmartOptimize) ?? defaults.smartOptimize,
+      compressPhotos: p.getBool(_kCompressPhotos) ?? defaults.compressPhotos,
       categories: names == null
           ? defaults.categories
           : names
@@ -192,6 +211,8 @@ class SettingsService extends ChangeNotifier {
       _prefs.setInt(_kConcurrency, next.maxConcurrentUploads),
       _prefs.setInt(_kMobileLimit, next.mobileDataLimitMb),
       _prefs.setString(_kThemeMode, next.themeMode.name),
+      _prefs.setBool(_kSmartOptimize, next.smartOptimize),
+      _prefs.setBool(_kCompressPhotos, next.compressPhotos),
       _prefs.setStringList(
         _kCategories,
         next.categories.map((c) => c.name).toList(),

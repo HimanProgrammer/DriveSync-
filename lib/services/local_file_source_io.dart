@@ -42,11 +42,14 @@ class IoFileSource implements LocalFileSource {
   @override
   bool get canReadLocalFiles => true;
 
-  // Deleting the phone copy only ever happens after a confirmed upload, and
-  // only when the user says so (the "Delete from phone: Now / Later" prompt,
-  // or the auto-delete setting they switched on themselves).
+  // Local copies are only ever deleted after the user confirms it — on the
+  // Cleanup ("free up space") review screen, or via the opt-in "check
+  // uploaded, then delete" setting, which asks per file by default.
   @override
   bool get canDeleteLocalFiles => true;
+
+  @override
+  Future<bool> exists(String path) => File(path).exists();
 
   @override
   Future<int> lengthOf(String path) => File(path).length();

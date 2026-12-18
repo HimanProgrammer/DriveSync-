@@ -24,6 +24,7 @@ dependencies:
 
   # Utils
   path: ^1.9.0
+  image: ^4.2.0
   intl: ^0.19.0
   watcher: ^1.1.0
   url_launcher: ^6.3.0
