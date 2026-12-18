@@ -238,6 +238,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     try {
       final client = await _auth.signInSilently();
       if (client != null) await _useClient(client);
+    } on DriveAuthException catch (e) {
+      error = e.message;
     } catch (e) {
       debugPrint('DriveSync: silent sign-in skipped: $e');
     }

@@ -53,11 +53,36 @@ class DesktopDriveAuth implements DriveAuth {
         jsonDecode(await file.readAsString()) as Map<String, dynamic>,
       );
       if (stored.refreshToken == null) return null;
+      // A build without a desktop client ID can't refresh the saved sign-in
+      // (Google answers "Could not determine client ID from request").
+      // Say so plainly instead of pretending to be signed in.
+      if (DriveConfig.desktopClientId.isEmpty ||
+          DriveConfig.desktopClientSecret.isEmpty) {
+        throw DriveAuthException(
+          'This DriveSync build is missing its Google sign-in settings. '
+          'Download the latest DriveSync for Windows.',
+        );
+      }
       _base = http.Client();
-      final client = auth_io.autoRefreshingClient(_clientId, stored, _base!);
+      // Prove the saved sign-in still works before using it. If it was made
+      // by another build (different client) or was revoked, Google refuses
+      // the refresh — then drop it so the user simply signs in again,
+      // instead of every Drive call failing later.
+      final fresh = await auth_io.refreshCredentials(_clientId, stored, _base!);
+      await _persist(fresh);
+      final client = auth_io.autoRefreshingClient(_clientId, fresh, _base!);
       client.credentialUpdates.listen(_persist);
       await _loadProfile(client);
       return client;
+    } on DriveAuthException {
+      rethrow;
+    } on SocketException catch (e) {
+      // No network right now — keep the saved sign-in for next time.
+      debugPrint('DriveSync: offline, sign-in deferred ($e)');
+      return null;
+    } on http.ClientException catch (e) {
+      debugPrint('DriveSync: network error, sign-in deferred ($e)');
+      return null;
     } catch (e) {
       debugPrint('DriveSync: cached desktop credentials unusable ($e); '
           'removing so the next sign-in is interactive.');
