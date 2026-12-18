@@ -36,6 +36,10 @@ abstract class BrowseService {
   /// folder cannot be opened (permissions, unplugged drive).
   Future<List<BrowseEntry>> list(String path);
 
+  /// Shortcuts shown at the top level next to the drives — Downloads,
+  /// Desktop, Documents, Pictures, Camera (DCIM)… — only those that exist.
+  Future<List<BrowseEntry>> quickFolders();
+
   /// Every file under the given entries — files as themselves, folders
   /// expanded recursively — ready to queue for backup.
   Future<List<FileEntry>> collectFiles(Iterable<BrowseEntry> entries);

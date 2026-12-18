@@ -12,6 +12,9 @@ class WebBrowseService implements BrowseService {
       throw BrowseException('A browser cannot read your local disk.');
 
   @override
+  Future<List<BrowseEntry>> quickFolders() async => const [];
+
+  @override
   Future<List<FileEntry>> collectFiles(Iterable<BrowseEntry> entries) async =>
       const [];
 }
