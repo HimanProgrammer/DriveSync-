@@ -8,6 +8,7 @@ import 'models/sim_models.dart';
 import 'models/storage_models.dart';
 import 'services/background_work.dart';
 import 'services/connectivity_service.dart';
+import 'services/app_updater.dart';
 import 'services/drive_auth.dart';
 import 'services/drive_service.dart';
 import 'services/local_file_source.dart';
@@ -85,6 +86,9 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final ConnectivityService link;
   final PowerService power;
   final SyncFolderService syncFolder;
+
+  /// Checks for and installs new versions of DriveSync itself.
+  final AppUpdater updater = AppUpdater();
   late final SyncEngine sync;
   late final MediaBackupService media;
 
@@ -161,6 +165,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     busy = true;
     notifyListeners();
     WidgetsBinding.instance.addObserver(this);
+    updater.addListener(notifyListeners);
     try {
       await link.start();
       // Before anything reads the disk: without this grant Android hides
@@ -179,6 +184,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       busy = false;
       notifyListeners();
+      // Quietly look for a newer DriveSync once per launch.
+      unawaited(updater.check(silent: true));
     }
   }
 

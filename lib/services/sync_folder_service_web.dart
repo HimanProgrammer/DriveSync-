@@ -63,6 +63,15 @@ class WebSyncFolderService extends ChangeNotifier implements SyncFolderService {
   Future<void> deleteEverywhere(String relativePath) async {}
 
   @override
+  Future<Map<SyncFolderAction, int>> updateAll() async => const {};
+
+  @override
+  Future<Map<SyncFolderAction, int>> downloadAll() async => const {};
+
+  @override
+  Map<SyncFolderAction, int> get lastSummary => const {};
+
+  @override
   void attachDrive(DriveService? drive) {}
 
   @override

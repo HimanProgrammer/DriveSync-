@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import '../services/app_updater.dart';
 import '../models/storage_models.dart';
 import '../services/settings_service.dart';
 import 'sync_folder_page.dart';
@@ -296,6 +298,8 @@ class SettingsPage extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 16),
+        _UpdatesCard(updater: state.updater),
+        const SizedBox(height: 16),
         Card(
           child: Column(
             children: [
@@ -522,4 +526,83 @@ class SegmentedButtonRow extends StatelessWidget {
       onSelectionChanged: (sel) => onChanged(sel.first),
     ),
   );
+}
+
+/// "App updates": current version, check, and download + install.
+class _UpdatesCard extends StatelessWidget {
+  const _UpdatesCard({required this.updater});
+  final AppUpdater updater;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = updater;
+    final busy =
+        u.stage == UpdateStage.checking ||
+        u.stage == UpdateStage.downloading ||
+        u.stage == UpdateStage.installing;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.system_update_outlined),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'App updates',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text(
+                  u.currentVersion.isEmpty ? '' : 'v${u.currentVersion}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+            if (u.message != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                u.message!,
+                style: u.stage == UpdateStage.error
+                    ? TextStyle(color: Theme.of(context).colorScheme.error)
+                    : null,
+              ),
+            ],
+            if (u.stage == UpdateStage.downloading) ...[
+              const SizedBox(height: 8),
+              LinearProgressIndicator(
+                value: u.progress > 0 ? u.progress : null,
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: busy ? null : () => u.check(),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Check for updates'),
+                ),
+                if (u.stage == UpdateStage.available ||
+                    (u.stage == UpdateStage.error && u.available != null))
+                  FilledButton.icon(
+                    onPressed: u.install,
+                    icon: const Icon(Icons.download, size: 18),
+                    label: Text(
+                      kIsWeb
+                          ? 'Reload to update'
+                          : 'Download & install ${u.available!.version}',
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

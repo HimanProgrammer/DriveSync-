@@ -66,6 +66,7 @@ class MainActivity : FlutterActivity() {
                 requestPermission(Manifest.permission.READ_PHONE_STATE, REQ_PHONE, result)
             "requestStoragePermission" -> requestStorage(result)
             "hasStoragePermission" -> result.success(hasStorage())
+            "externalCacheDir" -> result.success((externalCacheDir ?: cacheDir).absolutePath)
             "hasAllFilesAccess" -> result.success(hasAllFiles())
             "requestAllFilesAccess" -> result.success(openAllFilesSettings())
             "backgroundWorkUpdate" -> {

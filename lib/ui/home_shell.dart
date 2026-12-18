@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../app_state.dart';
+import '../services/app_updater.dart';
 import 'backup_page.dart';
 import 'dashboard_page.dart';
 import 'deleted_files_page.dart';
@@ -74,6 +76,7 @@ class _HomeShellState extends State<HomeShell> {
     if (!_showTour) _maybePromptForAutoMode(state);
     _maybeAskMobileData(state);
     _maybeAskFreeSpace(state);
+    _maybeOfferUpdate(state);
 
     final pages = [
       const DashboardPage(),
@@ -154,6 +157,43 @@ class _HomeShellState extends State<HomeShell> {
 
   /// Auto mode is opt-in and the choice is asked for exactly once, before any
   /// file is uploaded — never silently enabled.
+  String? _offeredVersion;
+
+  /// One popup per new version: "DriveSync X is available — Update now?"
+  void _maybeOfferUpdate(AppState state) {
+    final u = state.updater;
+    final v = u.available?.version;
+    if (u.stage != UpdateStage.available || v == null || v == _offeredVersion) {
+      return;
+    }
+    _offeredVersion = v;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final now = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          icon: const Icon(Icons.system_update_outlined),
+          title: Text('DriveSync $v is available'),
+          content: Text(
+            'You have ${u.currentVersion}. '
+            '${kIsWeb ? 'Reload to get the new version.' : 'Download and install it now? Your settings and sign-in are kept.'}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Update now'),
+            ),
+          ],
+        ),
+      );
+      if (now == true) await u.install();
+    });
+  }
+
   bool _mobileDialogOpen = false;
   bool _freeSpaceDialogOpen = false;
 
