@@ -30,6 +30,9 @@ class _BrowsePageState extends State<BrowsePage> {
   List<BrowseEntry>? _items; // sorted + filtered
   String? _error;
   bool _loading = false;
+
+  /// Top level: keep quick folders first, then drives (no re-sorting).
+  bool _keepOrder = false;
   final Set<String> _selected = {};
   final BrowseService _svc = BrowseService();
   final TextEditingController _search = TextEditingController();
@@ -62,6 +65,7 @@ class _BrowsePageState extends State<BrowsePage> {
   Future<void> _load(String? path) async {
     setState(() {
       _loading = true;
+      _keepOrder = false;
       _error = null;
       _raw = null;
       _items = null;
@@ -72,11 +76,19 @@ class _BrowsePageState extends State<BrowsePage> {
     if (path == null) {
       if (!mounted) return;
       final volumes = context.read<AppState>().volumes;
-      final entries = volumes
-          .map((v) => BrowseEntry(name: v.label, path: v.path, isDir: true))
-          .toList();
+      final quick = await _svc.quickFolders();
+      if (!mounted) return;
+      // Quick folders (Downloads, Desktop, DCIM…) first, then whole drives.
+      final seen = <String>{};
+      final entries = [
+        ...quick,
+        ...volumes.map(
+          (v) => BrowseEntry(name: v.label, path: v.path, isDir: true),
+        ),
+      ].where((e) => seen.add(e.path)).toList();
       setState(() {
         _raw = entries;
+        _keepOrder = true;
         _applySort();
         _loading = false;
       });
@@ -106,28 +118,29 @@ class _BrowsePageState extends State<BrowsePage> {
       return e.name.toLowerCase().contains(_filter);
     }).toList();
 
-    list.sort((a, b) {
-      // Always dirs first when sorting by name or type.
-      if (_sortBy == _SortBy.name || _sortBy == _SortBy.type) {
-        if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
-      }
-      int cmp;
-      switch (_sortBy) {
-        case _SortBy.name:
-          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-        case _SortBy.size:
-          cmp = a.bytes.compareTo(b.bytes);
-        case _SortBy.modified:
-          final am = a.modified ?? DateTime(0);
-          final bm = b.modified ?? DateTime(0);
-          cmp = am.compareTo(bm);
-        case _SortBy.type:
-          final ae = p.extension(a.name).toLowerCase();
-          final be = p.extension(b.name).toLowerCase();
-          cmp = ae.compareTo(be);
-      }
-      return _sortAsc ? cmp : -cmp;
-    });
+    if (!_keepOrder)
+      list.sort((a, b) {
+        // Always dirs first when sorting by name or type.
+        if (_sortBy == _SortBy.name || _sortBy == _SortBy.type) {
+          if (a.isDir != b.isDir) return a.isDir ? -1 : 1;
+        }
+        int cmp;
+        switch (_sortBy) {
+          case _SortBy.name:
+            cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          case _SortBy.size:
+            cmp = a.bytes.compareTo(b.bytes);
+          case _SortBy.modified:
+            final am = a.modified ?? DateTime(0);
+            final bm = b.modified ?? DateTime(0);
+            cmp = am.compareTo(bm);
+          case _SortBy.type:
+            final ae = p.extension(a.name).toLowerCase();
+            final be = p.extension(b.name).toLowerCase();
+            cmp = ae.compareTo(be);
+        }
+        return _sortAsc ? cmp : -cmp;
+      });
     _items = list;
   }
 
