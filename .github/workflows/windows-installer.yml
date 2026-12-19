@@ -1,0 +1,92 @@
+# Official Windows installer: builds DriveSync-<version>-Setup.exe (and the
+# portable zip) on GitHub's Windows machines and publishes them as a GitHub
+# Release — the official download page, and where the in-app updater looks.
+#
+# Runs when a version tag is pushed (e.g. v1.4.0), or by hand from the
+# Actions tab ("Run workflow").
+#
+# Needs three repository secrets (Settings → Secrets and variables → Actions):
+#   DV_WEB_CLIENT_ID, DV_DESKTOP_CLIENT_ID, DV_DESKTOP_CLIENT_SECRET
+# — the same values as in dart_defines.json on the developer PC.
+name: Windows installer
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Google sign-in settings
+        shell: pwsh
+        env:
+          DV_WEB_CLIENT_ID: ${{ secrets.DV_WEB_CLIENT_ID }}
+          DV_DESKTOP_CLIENT_ID: ${{ secrets.DV_DESKTOP_CLIENT_ID }}
+          DV_DESKTOP_CLIENT_SECRET: ${{ secrets.DV_DESKTOP_CLIENT_SECRET }}
+        run: |
+          if (-not $env:DV_DESKTOP_CLIENT_ID -or -not $env:DV_DESKTOP_CLIENT_SECRET) {
+            throw 'Add the DV_DESKTOP_CLIENT_ID and DV_DESKTOP_CLIENT_SECRET repository secrets first — without them the app cannot sign in to Google Drive.'
+          }
+          @{
+            DV_WEB_CLIENT_ID = $env:DV_WEB_CLIENT_ID
+            DV_DESKTOP_CLIENT_ID = $env:DV_DESKTOP_CLIENT_ID
+            DV_DESKTOP_CLIENT_SECRET = $env:DV_DESKTOP_CLIENT_SECRET
+          } | ConvertTo-Json | Set-Content dart_defines.json -Encoding utf8
+
+      - name: Version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Build Windows app
+        run: |
+          flutter pub get
+          flutter build windows --release --dart-define-from-file=dart_defines.json
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $v = '${{ steps.ver.outputs.version }}'
+          $out = "$PWD\dist"; New-Item -ItemType Directory -Force $out | Out-Null
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $redist = "$PWD\build\installer-deps\vc_redist.x64.exe"
+          New-Item -ItemType Directory -Force (Split-Path $redist) | Out-Null
+          Invoke-WebRequest https://aka.ms/vs/17/release/vc_redist.x64.exe -OutFile $redist
+          $rel = (Resolve-Path build\windows\x64\runner\Release).Path
+          & $iscc "/DAppVersion=$v" "/DSourceDir=$rel" "/DRedist=$redist" "/O$out" windows\installer\drivesync.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          $win = "$env:RUNNER_TEMP\DriveSync-$v-Windows"
+          Copy-Item $rel $win -Recurse
+          Rename-Item "$win\drivesync.exe" DriveSync.exe
+          Compress-Archive "$win\*" "$out\DriveSync-$v-Windows.zip"
+          Get-ChildItem $out
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: DriveSync ${{ steps.ver.outputs.version }}
+          body_path: tool/release-notes.md
+          make_latest: true
+          files: |
+            dist/DriveSync-${{ steps.ver.outputs.version }}-Setup.exe
+            dist/DriveSync-${{ steps.ver.outputs.version }}-Windows.zip
