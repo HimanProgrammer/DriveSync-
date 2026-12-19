@@ -8,7 +8,8 @@ import 'app_updater.dart';
 import 'native_bridge.dart';
 
 String assetSuffix() {
-  if (Platform.isWindows) return '-Windows.zip';
+  // The installer (preferred) — it also adds the C++ runtime and shortcuts.
+  if (Platform.isWindows) return '-Setup.exe';
   if (Platform.isAndroid) {
     // Dart's version string names the CPU, e.g. 'on "android_arm64"'.
     return Platform.version.contains('arm64') ||
@@ -78,8 +79,22 @@ Future<void> installDownloaded(File file) async {
     if (r.type != ResultType.done) throw Exception(r.message);
     return;
   }
-  if (Platform.isWindows) return _installWindows(file);
+  if (Platform.isWindows) {
+    if (file.path.toLowerCase().endsWith('.exe')) return _runSetup(file);
+    return _installWindows(file);
+  }
   throw UnsupportedError('Updates are not supported on this platform.');
+}
+
+/// Runs the new installer silently; it closes DriveSync, replaces every file
+/// and folder of the app, and starts the new version.
+Future<void> _runSetup(File setup) async {
+  await Process.start(
+    setup.path,
+    ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'],
+    mode: ProcessStartMode.detached,
+  );
+  exit(0);
 }
 
 /// Unzips the new app next to the download, then hands over to a small
