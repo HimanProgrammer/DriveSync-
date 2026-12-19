@@ -7,6 +7,7 @@
 #
 # Needs three repository secrets (Settings → Secrets and variables → Actions):
 #   DV_WEB_CLIENT_ID, DV_DESKTOP_CLIENT_ID, DV_DESKTOP_CLIENT_SECRET
+# (or one secret DRIVESYNCDESKTOP containing the whole dart_defines.json)
 # — the same values as in dart_defines.json on the developer PC.
 name: Windows installer
 
@@ -35,7 +36,20 @@ jobs:
           DV_WEB_CLIENT_ID: ${{ secrets.DV_WEB_CLIENT_ID }}
           DV_DESKTOP_CLIENT_ID: ${{ secrets.DV_DESKTOP_CLIENT_ID }}
           DV_DESKTOP_CLIENT_SECRET: ${{ secrets.DV_DESKTOP_CLIENT_SECRET }}
+          DRIVESYNCDESKTOP: ${{ secrets.DRIVESYNCDESKTOP }}
         run: |
+          # Older setup: one secret holding the whole dart_defines.json.
+          if (-not $env:DV_DESKTOP_CLIENT_ID -and $env:DRIVESYNCDESKTOP) {
+            try {
+              $j = $env:DRIVESYNCDESKTOP | ConvertFrom-Json
+              if ($j.DV_DESKTOP_CLIENT_ID) {
+                $env:DV_WEB_CLIENT_ID = $j.DV_WEB_CLIENT_ID
+                $env:DV_DESKTOP_CLIENT_ID = $j.DV_DESKTOP_CLIENT_ID
+                $env:DV_DESKTOP_CLIENT_SECRET = $j.DV_DESKTOP_CLIENT_SECRET
+                Write-Host 'Using the DRIVESYNCDESKTOP secret.'
+              }
+            } catch { Write-Host 'DRIVESYNCDESKTOP is not dart_defines JSON; ignoring it.' }
+          }
           if (-not $env:DV_DESKTOP_CLIENT_ID -or -not $env:DV_DESKTOP_CLIENT_SECRET) {
             throw 'Add the DV_DESKTOP_CLIENT_ID and DV_DESKTOP_CLIENT_SECRET repository secrets first — without them the app cannot sign in to Google Drive.'
           }
